@@ -77,6 +77,7 @@ function validateConfig(value) {
   const ids = new Set();
   for (const campaign of value.campaigns) {
     if (!campaign.id || !campaign.label || !Array.isArray(campaign.people)) throw new Error('Each campaign needs an ID, label, and people list.');
+    if (campaign.absentDisplay!==undefined && !['dim','hide','collapse'].includes(campaign.absentDisplay)) throw new Error('Invalid absent player display.');
     campaignAssetDir(campaign.id);
     if (ids.has(campaign.id)) throw new Error(`Campaign ID “${campaign.id}” is used more than once.`);
     ids.add(campaign.id);
@@ -98,7 +99,7 @@ function staticFile(urlPath, res) {
   catch { return send(res, 400, 'Bad path'); }
   if (decoded === '/') decoded = '/index.html';
   const file = path.resolve(root, `.${decoded}`);
-  if (!['/index.html','/app.js','/styles.css','/break-overlay.html'].includes(decoded) && !file.startsWith(assetsRoot + path.sep)) return send(res, 404, 'Not found');
+  if (!['/index.html','/app.js','/portrait-layout.js','/styles.css','/break-overlay.html'].includes(decoded) && !file.startsWith(assetsRoot + path.sep)) return send(res, 404, 'Not found');
   if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) return send(res, 404, 'Not found');
   const ext = path.extname(file).toLowerCase();
   const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
