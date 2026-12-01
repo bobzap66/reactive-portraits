@@ -25,3 +25,7 @@
 
 /* Fill the edges when a tightly composed portrait is shifted to create headroom. */
 .portrait-button .portrait-backdrop{position:absolute;inset:0;transform:scale(1.15)!important;transform-origin:center!important;object-position:center!important;filter:blur(10px) brightness(.5) saturate(.8);pointer-events:none}
+
+/* Keep square portrait size based on the full roster; center the reduced row. */
+.overlay .cards[data-absent-display=collapse]{grid-template-columns:repeat(var(--visible-columns),minmax(0,calc((100% - (var(--columns) - 1)*12px)/var(--columns))));justify-content:center}
+.overlay .cards[data-absent-display=hide] .portrait-card.absent{visibility:hidden}

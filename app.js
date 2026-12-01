@@ -6,6 +6,7 @@ const editor = $('#editor');
 const peopleEditor = $('#peopleEditor');
 const notice = $('#notice');
 const params = new URLSearchParams(location.search);
+const {normalizeAbsentDisplay,portraitLayout}=globalThis.ReactivePortraitLayout;
 if (params.has('overlay')) document.body.classList.add('overlay');
 
 let config = { campaigns: [] };
@@ -74,9 +75,12 @@ function render() {
   $('#overlayLink').href = overlayUrl.href;
   if (!params.has('overlay')) campaignSelect.hidden = false;
   const session = currentSession(campaign.id);
-  cards.style.setProperty('--columns', Math.max(1, Math.min(8, campaign.people.length)));
+  const layout=portraitLayout(campaign.people,session.absent,campaign.absentDisplay,params.has('overlay'));
+  cards.style.setProperty('--columns',layout.columns);
+  cards.style.setProperty('--visible-columns',layout.visibleColumns);
+  cards.dataset.absentDisplay=layout.display;
   cards.replaceChildren();
-  campaign.people.forEach(person => {
+  layout.people.forEach(person => {
     const crop = session.crops[person.id] ||= defaultCrop(person);
     const card = document.createElement('article');
     card.dataset.personId=person.id;
@@ -156,7 +160,7 @@ $('#saveCampaign').onclick = async () => {
     return { id, name, role, image, discordId, foundryActorUuid };
   }).filter(person => person.name);
   if (!people.length) return alert('Add at least one participant.');
-  const campaign = { foundryEnabled:$('#foundryEnabled').checked, foundryHealth:$('#foundryHealth').checked, foundryTurn:$('#foundryTurn').checked, id: editingId || slug(label), label, title: $('#campaignTitle').value.trim(), channelId: $('#channelId').value.trim(), people };
+  const campaign = { absentDisplay:normalizeAbsentDisplay($('#absentDisplay').value), foundryEnabled:$('#foundryEnabled').checked, foundryHealth:$('#foundryHealth').checked, foundryTurn:$('#foundryTurn').checked, id: editingId || slug(label), label, title: $('#campaignTitle').value.trim(), channelId: $('#channelId').value.trim(), people };
   if (!campaign.id) campaign.id = `campaign-${Date.now()}`;
   if (!editingId && config.campaigns.some(item => item.id === campaign.id)) campaign.id = `${campaign.id}-${Date.now().toString(36)}`;
   if (config.campaigns.some(item => item.id !== editingId && item.id === campaign.id)) return alert('A campaign with that name already exists.');
@@ -214,6 +218,7 @@ async function beginEdit(campaign) {
   $('#formHeading').textContent = editingId ? 'Edit campaign' : 'Add campaign';
   $('#campaignLabel').value = campaign.label || '';
   $('#campaignTitle').value = campaign.title || '';
+  $('#absentDisplay').value=normalizeAbsentDisplay(campaign.absentDisplay);
   $('#channelId').value = campaign.channelId || '';
   $('#foundryEnabled').checked=campaign.foundryEnabled===true;
   $('#foundryHealth').checked=campaign.foundryHealth!==false;
