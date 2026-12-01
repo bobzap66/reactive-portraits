@@ -37,6 +37,7 @@
         <div class="form-grid">
           <label>Campaign name<input id="campaignLabel" required maxlength="80"></label>
           <label>Overlay heading<input id="campaignTitle" maxlength="100"></label>
+          <label>Absent player display<select id="absentDisplay"><option value="dim">Dim (existing behavior)</option><option value="hide">Hide (retain space)</option><option value="collapse">Collapse (center remaining portraits)</option></select></label>
           <label>Discord voice channel ID <span class="optional">(optional)</span><input id="channelId" inputmode="numeric" placeholder="Used by automatic speaker detection"></label>
         </div>
         <div class="foundry-options"><label><input type="checkbox" id="foundryEnabled"> Enable Foundry integration</label><label><input type="checkbox" id="foundryHealth"> Combat health bars</label><label><input type="checkbox" id="foundryTurn"> Active-turn indicator</label><button type="button" id="loadFoundryActors">Load Foundry actors</button></div>
@@ -47,6 +48,7 @@
       </section>
     </form>
   </dialog>
+  <script src="/portrait-layout.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>
