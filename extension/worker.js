@@ -20,38 +20,45 @@ async function read(tabId){
  }});
  return r?.result;
 }
-const artJobs=new Map(),artRetry=new Map();
+const artJobs=new Map(),artRetry=new Map(),artLast=new Map();
+function artLog(b,stage,detail=''){const value=stage+' '+detail;if(artLast.get(b.channel)===value)return;artLast.set(b.channel,value);if(artLast.size>128)artLast.delete(artLast.keys().next().value);console.info('[NPC art]',b.campaign,stage,detail);}
 async function cacheArt(b,snapshot){
  const source=snapshot?.available&&snapshot.combat?.active&&snapshot.combat?.npcTurn?.image;
- if(typeof source!=='string'||source.length>4096)return;
+ if(typeof source!=='string'||source.length>4096){artLog(b,'No active artwork');return;}
  const key=b.channel+'|'+source;if(artJobs.has(key)||Date.now()<(artRetry.get(key)||0))return;
  const task=(async()=>{
+  artLog(b,'Checking cache');
   const url=new URL(source);if(!['http:','https:'].includes(url.protocol)||url.username||url.password)return;
   // Only fetch the exact active token URL in its paired GM page, not arbitrary URLs.
   const headers={'Authorization':'Bearer '+b.secret};
   const route='http://127.0.0.1:8766/api/npc-art';
   const check=await fetch(route+'?campaign='+encodeURIComponent(b.campaign)+'&url='+encodeURIComponent(source),{headers,signal:AbortSignal.timeout(4000)});
-  if(check.status!==404)return;
+  if(check.status===204){artLog(b,'Cache hit');return;}
+  if(check.status!==404){artLog(b,'Cache lookup rejected','HTTP '+check.status+' '+(await check.text()).slice(0,120));return;}
+  artLog(b,'Cache miss; retrieving in GM page');
   const [r]=await chrome.scripting.executeScript({target:{tabId:b.tabId},world:'MAIN',args:[b.origin,b.world,source],func:async(origin,world,source)=>{
    const g=globalThis.game,api=g?.modules?.get('greene-gaming-stream-director')?.api?.gmIntegration;
    const active=()=>location.origin===origin&&g?.user?.isGM&&String(g.world?.id)===world&&api?.getSnapshot()?.combat?.npcTurn?.image===source;
-   if(!active())return null;
+   if(!active())return {error:'GM page or active turn changed before download'};
    const url=new URL(source);
    // Same-origin private assets, or Forge's asset CDN. Never send credentials to arbitrary hosts.
-   if(url.origin!==origin&&url.hostname!=='assets.forge-vtt.com')return null;
-   const response=await fetch(url.href,{credentials:url.origin===origin?'include':'omit',redirect:'error',signal:AbortSignal.timeout(6000)});
+   if(url.origin!==origin&&url.hostname!=='assets.forge-vtt.com')return {error:'Source host not permitted'};
+   let response;try{response=await fetch(url.href,{credentials:url.origin===origin?'include':'omit',redirect:'error',signal:AbortSignal.timeout(6000)});}catch(e){return {error:'GM fetch failed: '+e.name+' '+e.message};}
    const type=(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
-   if(!response.ok||!['image/webp','image/png','image/jpeg','image/gif'].includes(type)||!response.body)return null;
+   if(!response.ok||!['image/webp','image/png','image/jpeg','image/gif'].includes(type)||!response.body)return {error:'Image response rejected: HTTP '+response.status+' '+type};
    const max=2*1024*1024,reader=response.body.getReader();let size=0;const chunks=[];
-   try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>max){await reader.cancel();return null;}chunks.push(value);}}finally{reader.releaseLock();}
-   if(!size||!active())return null;
+   try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>max){await reader.cancel();return {error:'Image exceeds 2 MiB'};}chunks.push(value);}}finally{reader.releaseLock();}
+   if(!size||!active())return {error:'Empty image or active turn changed during download'};
    let binary='';for(const chunk of chunks)for(let i=0;i<chunk.length;i+=8192)binary+=String.fromCharCode(...chunk.subarray(i,i+8192));
    return {type,data:btoa(binary)};
   }});
-  if(!r?.result)return;
-  if(!(await live()).some(x=>x.channel===b.channel))return;
+  if(!r?.result){artLog(b,'GM script returned no result',r?.error||'');return;}
+  if(r.result.error){artLog(b,'GM download rejected',r.result.error);return;}
+  artLog(b,'Image retrieved',r.result.type+'; '+r.result.data.length+' base64 characters');
+  if(!(await live()).some(x=>x.channel===b.channel)){artLog(b,'Pairing changed before upload');return;}
   const result=await fetch(route,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({campaign:b.campaign,url:source,...r.result}),signal:AbortSignal.timeout(5000)});
-  if(!result.ok&&result.status!==409)throw Error('Artwork cache rejected: '+result.status);
+  if(!result.ok){artLog(b,'Upload rejected','HTTP '+result.status+' '+(await result.text()).slice(0,120));return;}
+  artLog(b,'Upload accepted');
  })().catch(e=>console.warn('NPC artwork unavailable:',e.message)).finally(()=>{artJobs.delete(key);artRetry.set(key,Date.now()+10000);if(artRetry.size>256)artRetry.delete(artRetry.keys().next().value);});
  artJobs.set(key,task);
 }
@@ -138,7 +145,7 @@ async function reconcile(){
   }catch{}
  }
 }
-async function start(){await chrome.alarms.create("heartbeat",{periodInMinutes:0.5});await reconcile();}
+async function start(){console.info('[NPC art] Foundry Bridge 1.4.1 diagnostics enabled');await chrome.alarms.create("heartbeat",{periodInMinutes:0.5});await reconcile();}
 chrome.runtime.onInstalled.addListener(()=>void serial(start));
 chrome.runtime.onStartup.addListener(()=>void serial(start));
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==="heartbeat")void serial(reconcile);});
