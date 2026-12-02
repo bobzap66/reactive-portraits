@@ -150,3 +150,5 @@ Reload the unpacked Foundry Bridge extension (v1.4.0), refresh the GM tab and re
 Artwork diagnostics (extension 1.4.1): inspect the service worker console for `[NPC art]` messages. These show the cache lookup status, GM retrieval result and upload status without logging pairing credentials or artwork data. Reload the extension and refresh the GM tab after updating.
 
 Extension 1.4.2 permits normal Forge asset redirects and reports the final image host (not the full URL). Raster validation and active-turn checks remain in place.
+
+NPC banner sizing: Manage campaigns → Foundry integration → NPC portrait size (40–160 px, default 80) and NPC artwork zoom (100–250%, default 150). Zoom is centered and clipped to the circular frame; reduce it for tightly cropped artwork. Settings are per campaign. No extension or Stream Director update required.

@@ -160,7 +160,7 @@ $('#saveCampaign').onclick = async () => {
     return { id, name, role, image, discordId, foundryActorUuid };
   }).filter(person => person.name);
   if (!people.length) return alert('Add at least one participant.');
-  const campaign = { absentDisplay:normalizeAbsentDisplay($('#absentDisplay').value), foundryEnabled:$('#foundryEnabled').checked, foundryHealth:$('#foundryHealth').checked, foundryTurn:$('#foundryTurn').checked, foundryNpcTurn:$('#foundryNpcTurn').checked, id: editingId || slug(label), label, title: $('#campaignTitle').value.trim(), channelId: $('#channelId').value.trim(), people };
+  const campaign = { absentDisplay:normalizeAbsentDisplay($('#absentDisplay').value), foundryEnabled:$('#foundryEnabled').checked, foundryHealth:$('#foundryHealth').checked, foundryTurn:$('#foundryTurn').checked, foundryNpcTurn:$('#foundryNpcTurn').checked, npcPortraitSize:Math.min(160,Math.max(40,Number($('#npcPortraitSize').value)||80)), npcPortraitZoom:Math.min(250,Math.max(100,Number($('#npcPortraitZoom').value)||150)), id: editingId || slug(label), label, title: $('#campaignTitle').value.trim(), channelId: $('#channelId').value.trim(), people };
   if (!campaign.id) campaign.id = `campaign-${Date.now()}`;
   if (!editingId && config.campaigns.some(item => item.id === campaign.id)) campaign.id = `${campaign.id}-${Date.now().toString(36)}`;
   if (config.campaigns.some(item => item.id !== editingId && item.id === campaign.id)) return alert('A campaign with that name already exists.');
@@ -224,6 +224,8 @@ async function beginEdit(campaign) {
   $('#foundryHealth').checked=campaign.foundryHealth!==false;
   $('#foundryTurn').checked=campaign.foundryTurn!==false;
    $('#foundryNpcTurn').checked=campaign.foundryNpcTurn===true;
+   $('#npcPortraitSize').value=campaign.npcPortraitSize??80;
+   $('#npcPortraitZoom').value=campaign.npcPortraitZoom??150;
   updateAssetHint();
   $('#deleteCampaign').hidden = !editingId;
   peopleEditor.replaceChildren();
@@ -303,12 +305,14 @@ function renderFoundry(){
  const testMarker=$('#combatTestMarker');testMarker.hidden=!data?.simulated;
  const npc=data?.combat?.active&&campaign?.foundryNpcTurn===true?data.combat.npcTurn:null;
  const banner=$('#npcTurnBanner');banner.hidden=!npc;
- const image=$('#npcTurnImage'),source=npc?.image||'';
+ const image=$('#npcTurnImage'),art=$('#npcTurnArt'),source=npc?.image||'';
+ banner.style.setProperty('--npc-portrait-size',Math.min(160,Math.max(40,Number(campaign?.npcPortraitSize)||80))+'px');
+ banner.style.setProperty('--npc-portrait-zoom',String(Math.min(250,Math.max(100,Number(campaign?.npcPortraitZoom)||150))/100));
  // Do not restart a load or unhide a failed image on each polling tick.
  if((image.dataset.source||'')!==source){
-  image.dataset.source=source;image.hidden=true;
-  image.onload=()=>{if(image.dataset.source===source&&source)image.hidden=false;};
-  image.onerror=()=>{if(image.dataset.source===source)image.hidden=true;};
+  image.dataset.source=source;art.hidden=true;
+  image.onload=()=>{if(image.dataset.source===source&&source)art.hidden=false;};
+  image.onerror=()=>{if(image.dataset.source===source)art.hidden=true;};
   if(source)image.src=source;else image.removeAttribute('src');
  }
  if(npc){banner.dataset.disposition=npc.disposition;$('#npcTurnLabel').textContent={enemy:'ENEMY TURN',ally:'ALLY TURN',neutral:'NPC TURN'}[npc.disposition];$('#npcTurnName').textContent=npc.name||'Unnamed combatant';}

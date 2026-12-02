@@ -22,7 +22,7 @@
     </header>
     <div id="notice" class="notice" role="status"></div>
     <div id="combatTestMarker" class="combat-test-marker" hidden>SIMULATED COMBAT — TEST ONLY</div>
-    <section id="npcTurnBanner" class="npc-turn-banner" hidden role="status"><img id="npcTurnImage" class="npc-turn-image" alt="" hidden referrerpolicy="no-referrer"><div class="npc-turn-copy"><span id="npcTurnLabel"></span><strong id="npcTurnName"></strong></div></section>
+    <section id="npcTurnBanner" class="npc-turn-banner" hidden role="status"><div id="npcTurnArt" class="npc-turn-art" hidden><img id="npcTurnImage" class="npc-turn-image" alt="" referrerpolicy="no-referrer"></div><div class="npc-turn-copy"><span id="npcTurnLabel"></span><strong id="npcTurnName"></strong></div></section>
     <section id="cards" class="cards" aria-live="polite"></section>
     <footer>Click a portrait to mark the speaker. Use the controls below each portrait to dim absent players and adjust crops.</footer>
   </main>
@@ -44,7 +44,7 @@
           <label>Absent player display<select id="absentDisplay"><option value="dim">Dim (existing behavior)</option><option value="hide">Hide (retain space)</option><option value="collapse">Collapse (center remaining portraits)</option></select></label>
           <label>Discord voice channel ID <span class="optional">(optional)</span><input id="channelId" inputmode="numeric" placeholder="Used by automatic speaker detection"></label>
         </div>
-        <div class="foundry-options"><label><input type="checkbox" id="foundryEnabled"> Enable Foundry integration</label><label><input type="checkbox" id="foundryHealth"> Combat health bars</label><label><input type="checkbox" id="foundryTurn"> Active-turn indicator</label><label><input type="checkbox" id="foundryNpcTurn"> Public NPC turn banner</label><button type="button" id="loadFoundryActors">Load Foundry actors</button></div>
+        <div class="foundry-options"><label><input type="checkbox" id="foundryEnabled"> Enable Foundry integration</label><label><input type="checkbox" id="foundryHealth"> Combat health bars</label><label><input type="checkbox" id="foundryTurn"> Active-turn indicator</label><label><input type="checkbox" id="foundryNpcTurn"> Public NPC turn banner</label><label>NPC portrait size (px) <input id="npcPortraitSize" type="number" min="40" max="160" step="5" value="80"></label><label>NPC artwork zoom (%) <input id="npcPortraitZoom" type="number" min="100" max="250" step="5" value="150"></label><button type="button" id="loadFoundryActors">Load Foundry actors</button></div>
         <div class="people-heading"><h3>Participants</h3><div><button type="button" id="loadDiscordUsers" class="button secondary small">Load Discord users</button> <button type="button" id="addPerson" class="button secondary small">Add participant</button></div></div>
         <p id="assetHint" class="asset-hint"></p>
         <div id="peopleEditor" class="people-editor"></div>
