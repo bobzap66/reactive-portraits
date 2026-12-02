@@ -160,7 +160,7 @@ $('#saveCampaign').onclick = async () => {
     return { id, name, role, image, discordId, foundryActorUuid };
   }).filter(person => person.name);
   if (!people.length) return alert('Add at least one participant.');
-  const campaign = { absentDisplay:normalizeAbsentDisplay($('#absentDisplay').value), foundryEnabled:$('#foundryEnabled').checked, foundryHealth:$('#foundryHealth').checked, foundryTurn:$('#foundryTurn').checked, id: editingId || slug(label), label, title: $('#campaignTitle').value.trim(), channelId: $('#channelId').value.trim(), people };
+  const campaign = { absentDisplay:normalizeAbsentDisplay($('#absentDisplay').value), foundryEnabled:$('#foundryEnabled').checked, foundryHealth:$('#foundryHealth').checked, foundryTurn:$('#foundryTurn').checked, foundryNpcTurn:$('#foundryNpcTurn').checked, id: editingId || slug(label), label, title: $('#campaignTitle').value.trim(), channelId: $('#channelId').value.trim(), people };
   if (!campaign.id) campaign.id = `campaign-${Date.now()}`;
   if (!editingId && config.campaigns.some(item => item.id === campaign.id)) campaign.id = `${campaign.id}-${Date.now().toString(36)}`;
   if (config.campaigns.some(item => item.id !== editingId && item.id === campaign.id)) return alert('A campaign with that name already exists.');
@@ -223,6 +223,7 @@ async function beginEdit(campaign) {
   $('#foundryEnabled').checked=campaign.foundryEnabled===true;
   $('#foundryHealth').checked=campaign.foundryHealth!==false;
   $('#foundryTurn').checked=campaign.foundryTurn!==false;
+   $('#foundryNpcTurn').checked=campaign.foundryNpcTurn===true;
   updateAssetHint();
   $('#deleteCampaign').hidden = !editingId;
   peopleEditor.replaceChildren();
@@ -299,6 +300,10 @@ function renderFoundry(){
  const status=$('#foundryStatus');
  if(status){const connected=foundryCampaign===campaign?.id&&foundryState?.available;status.textContent=!campaign?.foundryEnabled?'Foundry: disabled':connected?'Foundry: connected':'Foundry: waiting for GM bridge';status.dataset.connected=String(!!connected);}
  const data=campaign?.foundryEnabled&&foundryCampaign===campaign.id&&foundryState?.available?foundryState:null;
+ const npc=data?.combat?.active&&campaign?.foundryNpcTurn===true?data.combat.npcTurn:null;
+ const banner=$('#npcTurnBanner');banner.hidden=!npc;
+ if(npc){banner.dataset.disposition=npc.disposition;$('#npcTurnLabel').textContent={enemy:'ENEMY TURN',ally:'ALLY TURN',neutral:'NPC TURN'}[npc.disposition];$('#npcTurnName').textContent=npc.name||'Unnamed combatant';}
+ else{delete banner.dataset.disposition;$('#npcTurnLabel').textContent='';$('#npcTurnName').textContent='';}
  for(const card of cards.querySelectorAll('.portrait-card')){
   const person=campaign?.people.find(p=>p.id===card.dataset.personId);
   const matches=data?.characters.filter(c=>c.actorUuid===person?.foundryActorUuid)||[];

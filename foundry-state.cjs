@@ -18,7 +18,9 @@ function sanitizeSnapshot(value){
   const health=h&&number(h.value)&&number(h.max)&&h.max>0?{value:Math.max(0,h.value),max:h.max,temp:number(h.temp)?Math.max(0,h.temp):null}:null;
   rows.push({actorUuid:c.actorUuid,name:c.name.slice(0,120),health,inCombat:active&&c.inCombat===true,activeTurn:active&&c.inCombat===true&&c.activeTurn===true});
  }
- return {available:true,combat:{active},characters:rows};
+ const npc=value.combat?.npcTurn;
+ const npcTurn=active&&!rows.some(c=>c.activeTurn)&&npc&&['enemy','ally','neutral'].includes(npc.disposition)?{name:typeof npc.name==='string'&&npc.name.trim()?npc.name.trim().slice(0,120):null,disposition:npc.disposition}:null;
+ return {available:true,combat:{active,npcTurn},characters:rows};
 }
 function createStore({ttl=12000,now=Date.now}={}){
  const states=new Map();

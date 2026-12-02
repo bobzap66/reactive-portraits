@@ -29,3 +29,5 @@
 /* Keep square portrait size based on the full roster; center the reduced row. */
 .overlay .cards[data-absent-display=collapse]{grid-template-columns:repeat(var(--visible-columns),minmax(0,calc((100% - (var(--columns) - 1)*12px)/var(--columns))));justify-content:center}
 .overlay .cards[data-absent-display=hide] .portrait-card.absent{visibility:hidden}
+
+.npc-turn-banner{width:max-content;max-width:100%;margin:0 auto 12px;padding:7px 24px;text-align:center;border:1px solid #ae7566;border-radius:10px;background:#341c22;color:#f4e2d6;box-shadow:0 3px 12px #0006}.npc-turn-banner[hidden]{display:none}.npc-turn-banner span{display:block;font-size:11px;letter-spacing:.12em;color:#efad9e}.npc-turn-banner strong{display:block;font:600 20px Georgia,serif;overflow-wrap:anywhere}.npc-turn-banner[data-disposition=ally]{background:#1c2e48;border-color:#769cd1}.npc-turn-banner[data-disposition=ally] span{color:#b2d2f6}.npc-turn-banner[data-disposition=neutral]{background:#332d26;border-color:#a59875}.npc-turn-banner[data-disposition=neutral] span{color:#e0d3b1}

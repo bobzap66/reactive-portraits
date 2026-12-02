@@ -77,6 +77,7 @@ function validateConfig(value) {
   const ids = new Set();
   for (const campaign of value.campaigns) {
     if (!campaign.id || !campaign.label || !Array.isArray(campaign.people)) throw new Error('Each campaign needs an ID, label, and people list.');
+    if(campaign.foundryNpcTurn!==undefined&&typeof campaign.foundryNpcTurn!=='boolean')throw Error('Invalid NPC turn preference.');
     if (campaign.absentDisplay!==undefined && !['dim','hide','collapse'].includes(campaign.absentDisplay)) throw new Error('Invalid absent player display.');
     campaignAssetDir(campaign.id);
     if (ids.has(campaign.id)) throw new Error(`Campaign ID “${campaign.id}” is used more than once.`);
