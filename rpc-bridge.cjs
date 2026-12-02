@@ -16,7 +16,9 @@ if (!privateConfig.clientId || !privateConfig.clientSecret || !privateConfig.red
   process.exit(1);
 }
 
-const speakingDelayMs = Number(privateConfig.speakingDelayMs ?? 500);
+const {createVoiceSpeakers}=require('./voice-speakers.cjs');
+const timing=(v,fallback)=>Number.isFinite(Number(v))&&Number(v)>=0?Number(v):fallback;
+const voice=createVoiceSpeakers({attackMs:timing(privateConfig.activationDelayMs,100),releaseMs:timing(privateConfig.releaseDelayMs,500),onChange:speakers=>{if(activeCampaign)postJson('/api/speaker',{campaign:activeCampaign,speakers});}});
 const scopes = privateConfig.scopes || ['rpc', 'identify', 'rpc.voice.read'];
 const socketPaths = process.platform === 'win32'
   ? Array.from({ length: 10 }, (_, i) => `\\\\?\\pipe\\discord-ipc-${i}`)
@@ -27,13 +29,10 @@ let config = { campaigns: [] };
 let activeCampaign = '';
 let activeChannelId = '';
 let lastRosterRefresh = 0;
-let currentSpeaker = null;
 let rpc;
 let socket;
 let rx = Buffer.alloc(0);
 const pending = new Map();
-const activeSpeakers = new Set();
-const pendingSpeakers = new Map();
 
 function getJson(route) {
   return new Promise((resolve, reject) => http.get(`http://127.0.0.1:8766${route}`, response => {
@@ -51,22 +50,6 @@ function campaignById(id) { return config.campaigns.find(campaign => campaign.id
 function personForUser(campaignId, userId) {
   return campaignById(campaignId)?.people.find(person => String(person.discordId || '') === String(userId));
 }
-function emitSpeaker(person, campaignId) {
-  if (!person || currentSpeaker === person.id) return;
-  currentSpeaker = person.id;
-  console.log(`Speaking: ${person.name} [${campaignId}]`);
-  postJson('/api/speaker', { campaign: campaignId, speaker: person.id });
-}
-function clearSpeaker(person, campaignId) {
-  if (!person) return;
-  const key = `${campaignId}:${person.id}`;
-  activeSpeakers.delete(key);
-  if (currentSpeaker === person.id) {
-    currentSpeaker = null;
-    postJson('/api/speaker', { campaign: campaignId, speaker: null });
-  }
-}
-
 function frame(opcode, payload) {
   const body = Buffer.from(JSON.stringify(payload));
   const header = Buffer.alloc(8);
@@ -112,25 +95,10 @@ function receiveFrames(chunk) {
   }
 }
 function onSpeaking(userId, started) {
-  const campaignId = activeCampaign;
-  const person = personForUser(campaignId, userId);
-  if (!person) return;
-  const key = `${campaignId}:${person.id}`;
-  const userKey = String(userId);
-  if (started) {
-    activeSpeakers.add(key);
-    clearTimeout(pendingSpeakers.get(userKey));
-    pendingSpeakers.set(userKey, setTimeout(() => {
-      pendingSpeakers.delete(userKey);
-      if (activeSpeakers.has(key)) emitSpeaker(person, campaignId);
-    }, speakingDelayMs));
-  } else {
-    clearTimeout(pendingSpeakers.get(userKey));
-    pendingSpeakers.delete(userKey);
-    clearSpeaker(person, campaignId);
-  }
+  const person=personForUser(activeCampaign,userId);
+  if(!person){if(started)console.warn('Unmapped speaking Discord user:',String(userId));return;}
+  voice.change(person.id,started);
 }
-
 function postToken(code, verifier) {
   const body = new URLSearchParams({
     client_id: String(privateConfig.clientId),
@@ -206,13 +174,12 @@ async function updateSubscription() {
   const campaign = campaignById(nextId);
   const nextChannel = String(campaign?.channelId || '');
   if (nextId !== activeCampaign) {
+    voice.reset();
     activeCampaign = nextId;
-    currentSpeaker = null;
-    activeSpeakers.clear();
-    for (const timer of pendingSpeakers.values()) clearTimeout(timer);
-    pendingSpeakers.clear();
+    voice.reset();
   }
   if (nextChannel === activeChannelId) return;
+  voice.reset();
   if (activeChannelId) {
     for (const evt of ['SPEAKING_START', 'SPEAKING_STOP']) {
       await command('UNSUBSCRIBE', { channel_id: activeChannelId }, evt).catch(() => {});
@@ -239,7 +206,7 @@ async function refresh() {
 async function main() {
   await connectPipe();
   socket.on('error', error => console.error('Discord RPC socket error:', error.message));
-  socket.on('close', () => { console.error('Discord RPC disconnected. Restart this bridge after Discord reconnects.'); process.exitCode = 1; });
+  socket.on('close', () => { voice.reset(); console.error('Discord RPC disconnected. Restart this bridge after Discord reconnects.'); process.exitCode = 1; });
   frame(0, { v: 1, client_id: String(privateConfig.clientId) });
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Discord did not complete the RPC handshake.')), 10000);

@@ -222,6 +222,13 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/state' && req.method === 'POST') {
       const value = await readBody(req);
       if (!value || typeof value !== 'object' || !value.sessions || typeof value.sessions !== 'object') return send(res, 400, 'Invalid state');
+      // Speaker events have a dedicated endpoint; stale crop/absence saves must not overwrite them.
+      for(const [id,session] of Object.entries(value.sessions)){
+        if(!session||typeof session!=='object')return send(res,400,'Invalid session');
+        const old=state.sessions?.[id];
+        session.active=old?.active??null;
+        session.activeSpeakers=old?.activeSpeakers??(old?.active?[old.active]:[]);
+      }
       state = value;
       if (!config.campaigns.some(campaign => campaign.id === state.campaign)) state.campaign = config.campaigns[0]?.id || '';
       writeJson(stateFile, state);
@@ -232,8 +239,12 @@ const server = http.createServer(async (req, res) => {
       if (!config.campaigns.some(campaign => campaign.id === value.campaign)) return send(res, 400, 'Unknown campaign');
       state.sessions = state.sessions || {};
       state.sessions[value.campaign] = state.sessions[value.campaign] || { active: null, absent: {}, crops: {} };
-      state.sessions[value.campaign].active = value.speaker || null;
-      state.campaign = value.campaign;
+      if(value.campaign!==state.campaign)return send(res,409,'Campaign no longer active');
+      const people=config.campaigns.find(c=>c.id===value.campaign).people;
+      const requested=Array.isArray(value.speakers)?value.speakers:(value.speaker?[value.speaker]:[]);
+      const speakers=[...new Set(requested)].filter(id=>people.some(p=>p.id===id));
+      state.sessions[value.campaign].activeSpeakers=speakers;
+      state.sessions[value.campaign].active=speakers.at(-1)||null;
       writeJson(stateFile, state);
       return send(res, 204);
     }

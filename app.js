@@ -84,7 +84,7 @@ function render() {
     const crop = session.crops[person.id] ||= defaultCrop(person);
     const card = document.createElement('article');
     card.dataset.personId=person.id;
-    card.className = `portrait-card${session.active === person.id ? ' speaking' : ''}${session.absent[person.id] ? ' absent' : ''}`;
+    card.className = `portrait-card${(session.activeSpeakers ?? [session.active]).includes(person.id) ? ' speaking' : ''}${session.absent[person.id] ? ' absent' : ''}`;
     const button = document.createElement('button');
     button.className = 'portrait-button';
     button.type = 'button';
@@ -111,7 +111,12 @@ function render() {
     const fill=document.createElement('span');fill.className='foundry-health-fill';const temp=document.createElement('span');temp.className='foundry-health-temp';hp.append(fill,temp);
     button.append(backdrop, image, shade, name, role, turn, hp);
 
-    button.onclick = async () => { session.active = session.active === person.id ? null : person.id; render(); await saveState(); };
+    button.onclick = async () => {
+      const speaker=(session.activeSpeakers??[session.active]).includes(person.id)?null:person.id;
+      const response=await fetch('/api/speaker',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaign:campaign.id,speaker})});
+      if(!response.ok){setNotice(await response.text());return;}
+      session.active=speaker;session.activeSpeakers=speaker?[speaker]:[];render();
+    };
     card.append(button);
     if (!params.has('overlay')) {
       const tools = document.createElement('div'); tools.className = 'card-tools';
