@@ -27,6 +27,14 @@ if (!config) {
 }
 let state = readJson(stateFile, { campaign: config.campaigns[0]?.id || '', sessions: {} });
 let discordUsers = [];
+const {createSimulator}=require('./voice-simulator.cjs');
+function setSpeakers(id,requested){
+ const people=config.campaigns.find(c=>c.id===id)?.people||[];
+ const speakers=[...new Set(requested)].filter(id=>people.some(p=>p.id===id));
+ state.sessions||={};state.sessions[id]||={active:null,absent:{},crops:{}};
+ state.sessions[id].activeSpeakers=speakers;state.sessions[id].active=speakers.at(-1)||null;
+}
+const simulator=createSimulator({publish:setSpeakers});
 const obsFile=path.join(root,'obs-config.json');
 let obsConfig=readJson(obsFile,{enabled:false,port:4455,password:'',campaigns:{}});
 obsConfig={enabled:obsConfig.enabled===true,port:Number.isInteger(obsConfig.port)&&obsConfig.port>0&&obsConfig.port<65536?obsConfig.port:4455,password:typeof obsConfig.password==='string'?obsConfig.password:'',campaigns:obsConfig.campaigns||{},cueKey:typeof obsConfig.cueKey==='string'&&/^[a-f0-9]{64}$/.test(obsConfig.cueKey)?obsConfig.cueKey:randomBytes(32).toString('hex')};
@@ -211,6 +219,22 @@ const server = http.createServer(async (req, res) => {
         .sort((a, b) => a.localeCompare(b));
       return send(res, 200, JSON.stringify(files), 'application/json; charset=utf-8');
     }
+    if(pathname==='/api/voice-simulator'){
+      if(req.headers['sec-fetch-site']!=='same-origin'||(origin&&!localOrigins.includes(origin)))return send(res,403,'Local controller only');
+      if(req.method==='GET')return send(res,200,JSON.stringify(simulator.status()),'application/json; charset=utf-8');
+      if(req.method==='POST'){
+        const v=await readBody(req,4096);
+        if(v.action==='stop'){simulator.stop();return send(res,204);}
+        if(v.campaign!==state.campaign)return send(res,409,'Campaign changed');
+        if(v.action==='start'){const campaign=config.campaigns.find(c=>c.id===state.campaign);if(!campaign)return send(res,400,'Unknown campaign');simulator.start(campaign.id,campaign.people.filter(p=>!state.sessions?.[campaign.id]?.absent?.[p.id]).map(p=>p.id));}
+        else if(simulator.status().campaign!==v.campaign)return send(res,409,'Start simulator first');
+        else if(v.action==='speech'&&typeof v.speaking==='boolean')simulator.change(v.person,v.speaking);
+        else if(v.action==='scenario')simulator.run(v.name);
+        else return send(res,400,'Invalid simulator action');
+        return send(res,204);
+      }
+      return send(res,405,'Method not allowed');
+    }
     if (pathname === '/api/state' && req.method === 'GET') return send(res, 200, JSON.stringify(state), 'application/json; charset=utf-8');
     if (pathname === '/api/discord/users' && req.method === 'GET') return send(res, 200, JSON.stringify(discordUsers), 'application/json; charset=utf-8');
     if (pathname === '/api/discord/users' && req.method === 'POST') {
@@ -229,6 +253,7 @@ const server = http.createServer(async (req, res) => {
         session.active=old?.active??null;
         session.activeSpeakers=old?.activeSpeakers??(old?.active?[old.active]:[]);
       }
+      if(value.campaign!==state.campaign&&simulator.status().campaign){simulator.stop();for(const session of Object.values(value.sessions)){session.active=null;session.activeSpeakers=[];}}
       state = value;
       if (!config.campaigns.some(campaign => campaign.id === state.campaign)) state.campaign = config.campaigns[0]?.id || '';
       writeJson(stateFile, state);
@@ -240,11 +265,9 @@ const server = http.createServer(async (req, res) => {
       state.sessions = state.sessions || {};
       state.sessions[value.campaign] = state.sessions[value.campaign] || { active: null, absent: {}, crops: {} };
       if(value.campaign!==state.campaign)return send(res,409,'Campaign no longer active');
-      const people=config.campaigns.find(c=>c.id===value.campaign).people;
+      if(simulator.status().campaign)return send(res,409,'Voice simulator is active');
       const requested=Array.isArray(value.speakers)?value.speakers:(value.speaker?[value.speaker]:[]);
-      const speakers=[...new Set(requested)].filter(id=>people.some(p=>p.id===id));
-      state.sessions[value.campaign].activeSpeakers=speakers;
-      state.sessions[value.campaign].active=speakers.at(-1)||null;
+      setSpeakers(value.campaign,requested);
       writeJson(stateFile, state);
       return send(res, 204);
     }

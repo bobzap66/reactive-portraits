@@ -386,3 +386,23 @@ $('#obsSetup').onclick=async()=>{try{const campaign=activeCampaign();obsEditingC
 $('#obsSave').onclick=async()=>{if(obsSaving)return;obsSaving=true;obsRevision++;try{await obsFetch('config',{enabled:$('#obsEnabled').checked,port:Number($('#obsPort').value),password:$('#obsPassword').value,clearPassword:$('#obsClearPassword').checked});await loadOBS({connection:true,preserve:true});}catch(e){$('#obsConnectionStatus').textContent=e.message;}finally{obsSaving=false;}};
 $('#obsRefresh').onclick=async()=>{if(obsSaving)return;try{await loadOBS({preserve:true});}catch(e){$('#obsConnectionStatus').textContent=e.message;}};
 $('#obsSaveMappings').onclick=async()=>{if(obsSaving)return;obsSaving=true;obsRevision++;try{await obsFetch('mapping',{campaign:obsEditingCampaign,mappings:Object.fromEntries([...$('#obsMappings').querySelectorAll('select')].map(s=>[s.dataset.role,s.value]))});await loadOBS();$('#obsConnectionStatus').textContent='Scene mappings saved';}catch(e){$('#obsConnectionStatus').textContent=e.message;}finally{obsSaving=false;}};
+
+if(!params.has('overlay')){
+ const dialog=$('#voiceDialog'),status=$('#voiceTestStatus'),people=$('#voiceTestPeople');
+ let testCampaign=null,poll=null,busy=false;
+ async function call(action,extra={}){const r=await fetch('/api/voice-simulator',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaign:testCampaign,action,...extra})});if(!r.ok)throw Error(await r.text());}
+ async function refreshTest(){
+  if(!dialog.open||busy)return;
+  try{const r=await fetch('/api/voice-simulator',{cache:'no-store'});if(!r.ok)throw Error(await r.text());const v=await r.json();if(v.campaign!==testCampaign){status.textContent='Simulator stopped. Close and reopen to restart.';people.replaceChildren();return;}
+   status.textContent=v.running?'Running '+v.running:'Manual mode';
+   for(const b of people.children){const raw=v.raw.includes(b.dataset.person),lit=v.active.includes(b.dataset.person);b.dataset.raw=String(raw);b.textContent=b.dataset.name+' — '+(raw?'Speaking':lit?'Releasing':'Silent');b.setAttribute('aria-pressed',String(raw));b.style.borderColor=lit?'#e1bd72':'';b.disabled=!!v.running;}
+  }catch(e){status.textContent=e.message;}
+ }
+ async function perform(fn){if(busy)return;busy=true;try{await fn();}catch(e){status.textContent=e.message;}finally{busy=false;await refreshTest();}}
+ $('#voiceTest').onclick=()=>perform(async()=>{const c=activeCampaign();if(!c)throw Error('Select a campaign');testCampaign=c.id;await call('start');people.replaceChildren();for(const p of c.people.filter(p=>!currentSession(c.id).absent[p.id])){const b=document.createElement('button');b.dataset.person=p.id;b.dataset.name=p.name;b.dataset.raw='false';b.textContent=p.name;b.onclick=()=>perform(()=>call('speech',{person:p.id,speaking:b.dataset.raw!=='true'}));people.append(b);}dialog.showModal();poll=setInterval(refreshTest,250);});
+ for(const b of dialog.querySelectorAll('[data-voice-scenario]'))b.onclick=()=>perform(()=>call('scenario',{name:b.dataset.voiceScenario}));
+ $('#voiceTestReset').onclick=()=>perform(()=>call('start'));
+ async function close(){await perform(async()=>{await call('stop');clearInterval(poll);dialog.close();testCampaign=null;});}
+ $('#voiceTestClose').onclick=close;dialog.addEventListener('cancel',e=>{e.preventDefault();void close();});
+ window.addEventListener('pagehide',()=>{if(dialog.open)navigator.sendBeacon('/api/voice-simulator',new Blob([JSON.stringify({action:'stop'})],{type:'application/json'}));});
+}

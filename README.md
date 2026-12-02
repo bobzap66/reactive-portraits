@@ -73,6 +73,10 @@ Do not share `discord-bridge.config.json` or commit it. It is excluded from Git.
 
 The bridge follows whichever campaign is selected in the controller and switches to that campaign's channel. If the bridge is stopped, manual speaker selection still works.
 
+## Test voice activity without Discord
+
+Start the controller, stop any Discord bridge, select your campaign, and open **Test voice**. The simulator sends the same independent speaking timer updates to the real OBS overlay. Toggle participant buttons or run conversation, interruption, laughter, rapid remarks, or pause scenarios. Absent participants are excluded. **Stop all speech** resets the scenario; **Stop test and close** clears simulated activity. While testing, incoming live speaker writes are rejected. Do not run during a broadcast. Restart the RPC bridge after testing to ensure fresh speech state. The simulator does not test actual Discord event delivery.
+
 ## Optional Foundry combat indicators
 
 Requires Greene Gaming Stream Director v0.4.9 and Chrome on the same computer as this local server. The integration is opt-in per campaign and does not modify Discord speaker detection. Health and active-turn indicators appear only for mapped characters participating in active combat, and clear when combat ends or data expires.
