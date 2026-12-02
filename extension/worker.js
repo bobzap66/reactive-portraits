@@ -23,8 +23,12 @@ async function read(tabId){
 const artJobs=new Map(),artRetry=new Map(),artLast=new Map();
 function artLog(b,stage,detail=''){const value=stage+' '+detail;if(artLast.get(b.channel)===value)return;artLast.set(b.channel,value);if(artLast.size>128)artLast.delete(artLast.keys().next().value);console.info('[NPC art]',b.campaign,stage,detail);}
 async function cacheArt(b,snapshot){
- const source=snapshot?.available&&snapshot.combat?.active&&snapshot.combat?.npcTurn?.image;
- if(typeof source!=='string'||source.length>4096){artLog(b,'No active artwork');return;}
+ const npc=snapshot?.available&&snapshot.combat?.active&&snapshot.combat?.npcTurn;
+ const sources=[...new Set([npc?.actorImage,npc?.image].filter(src=>typeof src==='string'&&src.length<=4096))];
+ if(!sources.length){artLog(b,'No active artwork');return;}
+ for(const source of sources)void cacheSource(b,source);
+}
+async function cacheSource(b,source){
  const key=b.channel+'|'+source;if(artJobs.has(key)||Date.now()<(artRetry.get(key)||0))return;
  const task=(async()=>{
   artLog(b,'Checking cache');
@@ -38,7 +42,7 @@ async function cacheArt(b,snapshot){
   artLog(b,'Cache miss; retrieving in GM page');
   const [r]=await chrome.scripting.executeScript({target:{tabId:b.tabId},world:'MAIN',args:[b.origin,b.world,source],func:async(origin,world,source)=>{
    const g=globalThis.game,api=g?.modules?.get('greene-gaming-stream-director')?.api?.gmIntegration;
-   const active=()=>location.origin===origin&&g?.user?.isGM&&String(g.world?.id)===world&&api?.getSnapshot()?.combat?.npcTurn?.image===source;
+   const active=()=>location.origin===origin&&g?.user?.isGM&&String(g.world?.id)===world&&(()=>{const npc=api?.getSnapshot()?.combat?.npcTurn;return npc?.image===source||npc?.actorImage===source;})();
    if(!active())return {error:'GM page or active turn changed before download'};
    const url=new URL(source);
    // Same-origin private assets, or Forge's asset CDN. Never send credentials to arbitrary hosts.
@@ -149,7 +153,7 @@ async function reconcile(){
   }catch{}
  }
 }
-async function start(){console.info('[NPC art] Foundry Bridge 1.4.2 diagnostics enabled');await chrome.alarms.create("heartbeat",{periodInMinutes:0.5});await reconcile();}
+async function start(){console.info('[NPC art] Foundry Bridge 1.5.0 diagnostics enabled');await chrome.alarms.create("heartbeat",{periodInMinutes:0.5});await reconcile();}
 chrome.runtime.onInstalled.addListener(()=>void serial(start));
 chrome.runtime.onStartup.addListener(()=>void serial(start));
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==="heartbeat")void serial(reconcile);});

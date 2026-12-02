@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const { randomBytes } = require('node:crypto');
-const { matchesSecret, createStore } = require('./foundry-state.cjs');
+const { matchesSecret, createStore, npcSources } = require('./foundry-state.cjs');
 const foundryStore = createStore();
 const {createArtCache,MAX_IMAGE}=require('./npc-art-cache.cjs');
 const npcArt=createArtCache();
@@ -82,6 +82,7 @@ function validateConfig(value) {
   for (const campaign of value.campaigns) {
     if (!campaign.id || !campaign.label || !Array.isArray(campaign.people)) throw new Error('Each campaign needs an ID, label, and people list.');
     for(const [key,min,max] of [['npcPortraitSize',40,160],['npcPortraitZoom',100,250]])if(campaign[key]!==undefined&&(!Number.isFinite(campaign[key])||campaign[key]<min||campaign[key]>max))throw Error('Invalid NPC portrait setting: '+key);
+    if(campaign.npcArtwork!==undefined&&!['actor','token','none'].includes(campaign.npcArtwork))throw Error('Invalid NPC artwork preference');
     if(campaign.foundryNpcTurn!==undefined&&typeof campaign.foundryNpcTurn!=='boolean')throw Error('Invalid NPC turn preference.');
     if (campaign.absentDisplay!==undefined && !['dim','hide','collapse'].includes(campaign.absentDisplay)) throw new Error('Invalid absent player display.');
     campaignAssetDir(campaign.id);
@@ -179,14 +180,14 @@ const server = http.createServer(async (req, res) => {
       const v=req.method==='POST'?await readBody(req,Math.ceil(MAX_IMAGE/3)*4+16384):{campaign:query.get('campaign'),url:query.get('url')};
       const c=config.campaigns.find(c=>c.id===v.campaign);
       const snapshot=foundryStore.get(v.campaign);
-      if(!c?.foundryEnabled||c.foundryNpcTurn!==true||!snapshot.available||!snapshot.combat.npcTurn?.image||snapshot.combat.npcTurn.image!==v.url)return send(res,409,'NPC artwork no longer active');
+      if(!snapshot.available||!npcSources(c,snapshot.combat.npcTurn).includes(v.url))return send(res,409,'NPC artwork no longer active');
       if(req.method==='GET')return send(res,npcArt.get(v.campaign,v.url)?204:404);
       npcArt.put(v.campaign,v.url,v.data,v.type);return send(res,204);
     }
     if(pathname==='/api/npc-art/current'&&req.method==='GET'){
       if(!allowOverlayRead(req.headers,localOrigins))return send(res,403,'Local overlay only');
       const q=new URL(req.url,'http://127.0.0.1').searchParams,campaign=q.get('campaign');
-      const c=config.campaigns.find(c=>c.id===campaign),snapshot=foundryStore.get(campaign),url=snapshot.combat.npcTurn?.image;
+      const c=config.campaigns.find(c=>c.id===campaign),snapshot=foundryStore.get(campaign),url=npcSources(c,snapshot.combat.npcTurn).find(src=>npcArt.key(campaign,src)===q.get('key'));
       if(campaign!==state.campaign||!c?.foundryEnabled||c.foundryNpcTurn!==true||!url||npcArt.key(campaign,url)!==q.get('key'))return send(res,404,'No active artwork');
       const entry=npcArt.get(campaign,url);if(!entry)return send(res,404,'Artwork unavailable');
       return send(res,200,entry.buffer,entry.type);
@@ -234,9 +235,14 @@ const server = http.createServer(async (req, res) => {
       const simulated=test&&campaign===state.campaign?combatSimulator.snapshot(campaign):null;
       const snapshot=simulated||foundryStore.get(campaign);
       const npc=snapshot.combat.npcTurn;
-      if(test&&!simulated&&npc){
-        const cached=npc.image&&campaign===state.campaign&&npcArt.get(campaign,npc.image);
-        return send(res,200,JSON.stringify({...snapshot,combat:{...snapshot.combat,npcTurn:{...npc,image:cached?'/api/npc-art/current?campaign='+encodeURIComponent(campaign)+'&key='+npcArt.key(campaign,npc.image)+'&v='+cached.etag:null}}}),'application/json; charset=utf-8');
+      if(test&&npc){
+        const c=config.campaigns.find(c=>c.id===campaign);
+        const sources=npcSources(c,npc);
+        const source=campaign===state.campaign?sources.find(src=>simulated||npcArt.get(campaign,src)):null;
+        const cached=!simulated&&source?npcArt.get(campaign,source):null;
+        const image=simulated?source||null:cached?'/api/npc-art/current?campaign='+encodeURIComponent(campaign)+'&key='+npcArt.key(campaign,source)+'&v='+cached.etag:null;
+        const {actorImage,...publicNpc}=npc;
+        return send(res,200,JSON.stringify({...snapshot,combat:{...snapshot.combat,npcTurn:{...publicNpc,image,artworkKind:source&&source===actorImage?'actor':'token'}}}),'application/json; charset=utf-8');
       }
       return send(res,200,JSON.stringify(snapshot),'application/json; charset=utf-8');
     }

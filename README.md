@@ -152,3 +152,6 @@ Artwork diagnostics (extension 1.4.1): inspect the service worker console for `[
 Extension 1.4.2 permits normal Forge asset redirects and reports the final image host (not the full URL). Raster validation and active-turn checks remain in place.
 
 NPC banner sizing: Manage campaigns → Foundry integration → NPC portrait size (40–160 px, default 80) and NPC artwork zoom (100–250%, default 150). Zoom is centered and clipped to the circular frame; reduce it for tightly cropped artwork. Settings are per campaign. No extension or Stream Director update required.
+
+### NPC character portraits (Stream Director beta.3 / Bridge 1.5.0)
+Enable Allow NPC character artwork in the GM's Stream Director Integration settings, then choose Character artwork (token fallback) in Reactive Portraits Manage campaigns. Existing campaigns default to Token artwork; No artwork is also available. Actor portraits use cover framing; adjust zoom to 100% if needed. Disable the GM setting before secret or disguised NPC encounters; actor art is not exported for hidden or privately named NPCs. The cache serves only currently allowed sources and falls back to cached token artwork if the actor portrait is missing or retrieval fails. The simulator Training Sentinel uses distinct placeholder artwork for testing selection.

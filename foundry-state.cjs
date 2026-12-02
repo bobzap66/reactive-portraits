@@ -23,7 +23,7 @@ function sanitizeSnapshot(value){
   rows.push({actorUuid:c.actorUuid,name:c.name.slice(0,120),health,inCombat:active&&c.inCombat===true,activeTurn:active&&c.inCombat===true&&c.activeTurn===true});
  }
  const npc=value.combat?.npcTurn;
- const npcTurn=active&&!rows.some(c=>c.activeTurn)&&npc&&['enemy','ally','neutral'].includes(npc.disposition)?{name:typeof npc.name==='string'&&npc.name.trim()?npc.name.trim().slice(0,120):null,disposition:npc.disposition,image:sanitizeNpcImage(npc.image)}:null;
+ const npcTurn=active&&!rows.some(c=>c.activeTurn)&&npc&&['enemy','ally','neutral'].includes(npc.disposition)?{name:typeof npc.name==='string'&&npc.name.trim()?npc.name.trim().slice(0,120):null,disposition:npc.disposition,image:sanitizeNpcImage(npc.image),...(typeof npc.name==='string'&&npc.name.trim()&&npc.actorImage?{actorImage:sanitizeNpcImage(npc.actorImage)}:{})}:null;
  return {available:true,combat:{active,npcTurn},characters:rows};
 }
 function createStore({ttl=12000,now=Date.now}={}){
@@ -35,3 +35,7 @@ function createStore({ttl=12000,now=Date.now}={}){
  };
 }
 module.exports={matchesSecret,sanitizeSnapshot,createStore};
+
+// Only currently allowed sources may be retrieved or served. Preference defaults to token for existing campaigns.
+function npcSources(campaign,npc){if(!campaign?.foundryEnabled||campaign.foundryNpcTurn!==true||!npc||campaign.npcArtwork==='none')return [];return [...new Set([...(campaign.npcArtwork==='actor'?[npc.actorImage]:[]),npc.image].filter(Boolean))];}
+module.exports.npcSources=npcSources;

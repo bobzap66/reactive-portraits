@@ -26,7 +26,7 @@ function createCombatSimulator({now=Date.now,ttl=15000}={}){
   const active=s.step!=='end';
   const img=name=>new URL('/assets/combat-test/'+name+'.svg',s.base).href;
   const npc={
-   enemy:{name:'Training Sentinel',disposition:'enemy',image:img('sentinel')},
+   enemy:{name:'Training Sentinel',disposition:'enemy',image:img('sentinel'),actorImage:img('guard')},
    enemy2:{name:'Clockwork Hound',disposition:'enemy',image:img('hound')},
    ally:{name:'Friendly Guard',disposition:'ally',image:img('guard')},
    neutral:{name:'Neutral Observer',disposition:'neutral',image:img('guard')},

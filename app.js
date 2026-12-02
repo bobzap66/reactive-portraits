@@ -160,7 +160,7 @@ $('#saveCampaign').onclick = async () => {
     return { id, name, role, image, discordId, foundryActorUuid };
   }).filter(person => person.name);
   if (!people.length) return alert('Add at least one participant.');
-  const campaign = { absentDisplay:normalizeAbsentDisplay($('#absentDisplay').value), foundryEnabled:$('#foundryEnabled').checked, foundryHealth:$('#foundryHealth').checked, foundryTurn:$('#foundryTurn').checked, foundryNpcTurn:$('#foundryNpcTurn').checked, npcPortraitSize:Math.min(160,Math.max(40,Number($('#npcPortraitSize').value)||80)), npcPortraitZoom:Math.min(250,Math.max(100,Number($('#npcPortraitZoom').value)||150)), id: editingId || slug(label), label, title: $('#campaignTitle').value.trim(), channelId: $('#channelId').value.trim(), people };
+  const campaign = { absentDisplay:normalizeAbsentDisplay($('#absentDisplay').value), foundryEnabled:$('#foundryEnabled').checked, foundryHealth:$('#foundryHealth').checked, foundryTurn:$('#foundryTurn').checked, foundryNpcTurn:$('#foundryNpcTurn').checked, npcArtwork:$('#npcArtwork').value, npcPortraitSize:Math.min(160,Math.max(40,Number($('#npcPortraitSize').value)||80)), npcPortraitZoom:Math.min(250,Math.max(100,Number($('#npcPortraitZoom').value)||150)), id: editingId || slug(label), label, title: $('#campaignTitle').value.trim(), channelId: $('#channelId').value.trim(), people };
   if (!campaign.id) campaign.id = `campaign-${Date.now()}`;
   if (!editingId && config.campaigns.some(item => item.id === campaign.id)) campaign.id = `${campaign.id}-${Date.now().toString(36)}`;
   if (config.campaigns.some(item => item.id !== editingId && item.id === campaign.id)) return alert('A campaign with that name already exists.');
@@ -224,6 +224,7 @@ async function beginEdit(campaign) {
   $('#foundryHealth').checked=campaign.foundryHealth!==false;
   $('#foundryTurn').checked=campaign.foundryTurn!==false;
    $('#foundryNpcTurn').checked=campaign.foundryNpcTurn===true;
+   $('#npcArtwork').value=campaign.npcArtwork??'token';
    $('#npcPortraitSize').value=campaign.npcPortraitSize??80;
    $('#npcPortraitZoom').value=campaign.npcPortraitZoom??150;
   updateAssetHint();
@@ -306,6 +307,7 @@ function renderFoundry(){
  const npc=data?.combat?.active&&campaign?.foundryNpcTurn===true?data.combat.npcTurn:null;
  const banner=$('#npcTurnBanner');banner.hidden=!npc;
  const image=$('#npcTurnImage'),art=$('#npcTurnArt'),source=npc?.image||'';
+ banner.dataset.artworkKind=npc?.artworkKind==='actor'?'actor':'token';
  banner.style.setProperty('--npc-portrait-size',Math.min(160,Math.max(40,Number(campaign?.npcPortraitSize)||80))+'px');
  banner.style.setProperty('--npc-portrait-zoom',String(Math.min(250,Math.max(100,Number(campaign?.npcPortraitZoom)||150))/100));
  // Do not restart a load or unhide a failed image on each polling tick.
