@@ -39,4 +39,4 @@
 /* Configurable NPC token framing; clip enlarged transparent-padded artwork. */
 .npc-turn-art{width:var(--npc-portrait-size,80px);height:var(--npc-portrait-size,80px);flex:0 0 var(--npc-portrait-size,80px);overflow:hidden;border-radius:50%;border:1px solid #ffffff44;background:#0003;box-sizing:border-box}.npc-turn-art[hidden]{display:none}.npc-turn-art .npc-turn-image{display:block;width:100%;height:100%;border:0;border-radius:0;background:transparent;object-fit:contain;transform:scale(var(--npc-portrait-zoom,1.5));transform-origin:center}.npc-turn-banner:has(.npc-turn-art[hidden]){text-align:center}
 
-.npc-turn-banner[data-artwork-kind=actor] .npc-turn-image{object-fit:cover}
+.npc-turn-banner[data-artwork-kind=actor] .npc-turn-image{object-fit:contain}

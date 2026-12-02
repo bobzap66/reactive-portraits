@@ -160,7 +160,7 @@ $('#saveCampaign').onclick = async () => {
     return { id, name, role, image, discordId, foundryActorUuid };
   }).filter(person => person.name);
   if (!people.length) return alert('Add at least one participant.');
-  const campaign = { absentDisplay:normalizeAbsentDisplay($('#absentDisplay').value), foundryEnabled:$('#foundryEnabled').checked, foundryHealth:$('#foundryHealth').checked, foundryTurn:$('#foundryTurn').checked, foundryNpcTurn:$('#foundryNpcTurn').checked, npcArtwork:$('#npcArtwork').value, npcPortraitSize:Math.min(160,Math.max(40,Number($('#npcPortraitSize').value)||80)), npcPortraitZoom:Math.min(250,Math.max(100,Number($('#npcPortraitZoom').value)||150)), id: editingId || slug(label), label, title: $('#campaignTitle').value.trim(), channelId: $('#channelId').value.trim(), people };
+  const campaign = { absentDisplay:normalizeAbsentDisplay($('#absentDisplay').value), foundryEnabled:$('#foundryEnabled').checked, foundryHealth:$('#foundryHealth').checked, foundryTurn:$('#foundryTurn').checked, foundryNpcTurn:$('#foundryNpcTurn').checked, npcArtwork:$('#npcArtwork').value, npcPortraitSize:Math.min(160,Math.max(40,Number($('#npcPortraitSize').value)||80)), npcPortraitZoom:Math.min(250,Math.max(50,Number($('#npcPortraitZoom').value)||150)), id: editingId || slug(label), label, title: $('#campaignTitle').value.trim(), channelId: $('#channelId').value.trim(), people };
   if (!campaign.id) campaign.id = `campaign-${Date.now()}`;
   if (!editingId && config.campaigns.some(item => item.id === campaign.id)) campaign.id = `${campaign.id}-${Date.now().toString(36)}`;
   if (config.campaigns.some(item => item.id !== editingId && item.id === campaign.id)) return alert('A campaign with that name already exists.');
@@ -309,7 +309,7 @@ function renderFoundry(){
  const image=$('#npcTurnImage'),art=$('#npcTurnArt'),source=npc?.image||'';
  banner.dataset.artworkKind=npc?.artworkKind==='actor'?'actor':'token';
  banner.style.setProperty('--npc-portrait-size',Math.min(160,Math.max(40,Number(campaign?.npcPortraitSize)||80))+'px');
- banner.style.setProperty('--npc-portrait-zoom',String(Math.min(250,Math.max(100,Number(campaign?.npcPortraitZoom)||150))/100));
+ banner.style.setProperty('--npc-portrait-zoom',String(Math.min(250,Math.max(50,Number(campaign?.npcPortraitZoom)||150))/100));
  // Do not restart a load or unhide a failed image on each polling tick.
  if((image.dataset.source||'')!==source){
   image.dataset.source=source;art.hidden=true;

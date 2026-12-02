@@ -81,7 +81,7 @@ function validateConfig(value) {
   const ids = new Set();
   for (const campaign of value.campaigns) {
     if (!campaign.id || !campaign.label || !Array.isArray(campaign.people)) throw new Error('Each campaign needs an ID, label, and people list.');
-    for(const [key,min,max] of [['npcPortraitSize',40,160],['npcPortraitZoom',100,250]])if(campaign[key]!==undefined&&(!Number.isFinite(campaign[key])||campaign[key]<min||campaign[key]>max))throw Error('Invalid NPC portrait setting: '+key);
+    for(const [key,min,max] of [['npcPortraitSize',40,160],['npcPortraitZoom',50,250]])if(campaign[key]!==undefined&&(!Number.isFinite(campaign[key])||campaign[key]<min||campaign[key]>max))throw Error('Invalid NPC portrait setting: '+key);
     if(campaign.npcArtwork!==undefined&&!['actor','token','none'].includes(campaign.npcArtwork))throw Error('Invalid NPC artwork preference');
     if(campaign.foundryNpcTurn!==undefined&&typeof campaign.foundryNpcTurn!=='boolean')throw Error('Invalid NPC turn preference.');
     if (campaign.absentDisplay!==undefined && !['dim','hide','collapse'].includes(campaign.absentDisplay)) throw new Error('Invalid absent player display.');
