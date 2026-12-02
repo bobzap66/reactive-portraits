@@ -75,7 +75,7 @@ The bridge follows whichever campaign is selected in the controller and switches
 
 ## Test voice activity without Discord
 
-Start the controller, stop any Discord bridge, select your campaign, and open **Test voice**. The simulator sends the same independent speaking timer updates to the real OBS overlay. Toggle participant buttons or run conversation, interruption, laughter, rapid remarks, or pause scenarios. Absent participants are excluded. **Stop all speech** resets the scenario; **Stop test and close** clears simulated activity. While testing, incoming live speaker writes are rejected. Do not run during a broadcast. Restart the RPC bridge after testing to ensure fresh speech state. The simulator does not test actual Discord event delivery.
+Start the controller, stop any Discord bridge, select your campaign, and open **Test voice**. The simulator sends the same independent speaking timer updates to the real OBS overlay. Toggle participant buttons or run conversation, interruption, laughter, rapid remarks, or pause scenarios. Absent participants are excluded. **Stop all speech** resets the scenario; **Stop test and close** clears simulated activity. While testing, incoming live speaker writes are rejected. Do not run during a broadcast. Restart your Discord bridge after testing to ensure fresh speech state. Both the bot and RPC bridges use independent speaker timers, configurable with activationDelayMs (default 100) and releaseDelayMs (default 500) in their respective local configuration files. The old speakingDelayMs setting is no longer used. The simulator does not test actual Discord event delivery.
 
 ## Optional Foundry combat indicators
 

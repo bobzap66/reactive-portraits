@@ -14,15 +14,22 @@ if (!privateConfig.token || !privateConfig.guildId) {
   console.error('discord-bridge.config.json needs token and guildId.');
   process.exit(1);
 }
-const speakingDelayMs = Number(privateConfig.speakingDelayMs ?? 500);
+const {createVoiceSpeakers}=require('./voice-speakers.cjs');
+const timing=(v,fallback)=>Number.isFinite(Number(v))&&v!=null&&Number(v)>=0?Number(v):fallback;
+const voice=createVoiceSpeakers({
+  attackMs:timing(privateConfig.activationDelayMs,100),
+  releaseMs:timing(privateConfig.releaseDelayMs,500),
+  onChange:speakers=>{if(activeCampaign)publishSpeakers(activeCampaign,speakers);}
+});
 let campaignConfig = { campaigns: [] };
 let activeCampaign = '';
 let connection = null;
 let currentChannelId = null;
 let currentCampaignId = null;
-let currentSpeaker = null;
-const pendingSpeakers = new Map();
-const activeSpeakers = new Set();
+let refreshing=false;
+let desired=null, sending=false;
+const unmapped=new Set();
+const speakingUsers=new Map();
 let client;
 
 function getJson(route) {
@@ -31,12 +38,28 @@ function getJson(route) {
     response.on('end', () => { try { resolve(JSON.parse(body)); } catch { reject(new Error(`Invalid JSON from ${route}`)); } });
   }).on('error', reject));
 }
-function postJson(route, value) {
-  const body = JSON.stringify(value);
-  const req = http.request({ hostname: '127.0.0.1', port: 8766, path: route, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, response => response.resume());
-  req.on('error', error => console.error('Could not reach Reactive Portraits:', error.message));
-  req.end(body);
+// Serialize snapshots so an older HTTP request cannot overwrite a newer one.
+function publishSpeakers(campaign,speakers){
+  desired={campaign,speakers:[...speakers]};
+  void flushSpeakers();
 }
+async function flushSpeakers(){
+  if(sending||!desired)return;
+  sending=true;
+  const value=desired;
+  try{
+    const body=JSON.stringify(value);
+    const status=await new Promise((resolve,reject)=>{
+      const req=http.request({hostname:'127.0.0.1',port:8766,path:'/api/speaker',method:'POST',headers:{'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)}},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});
+      req.setTimeout(3000,()=>req.destroy(new Error('Controller request timed out')));
+      req.on('error',reject);req.end(body);
+    });
+    if(status===204||status===409){if(desired===value)desired=null;}
+    else throw Error('Controller returned HTTP '+status);
+  }catch(error){console.error('Could not update speakers:',error.message);}
+  finally{sending=false;if(desired&&desired!==value)void flushSpeakers();}
+}
+function resetVoice(){speakingUsers.clear();unmapped.clear();voice.reset();}
 function campaignById(id) { return campaignConfig.campaigns.find(campaign => campaign.id === id); }
 function personForUser(campaignId, discordId) {
   return campaignById(campaignId)?.people.find(person => String(person.discordId || '') === String(discordId));
@@ -55,42 +78,29 @@ function publishRoster(channel) {
   req.on('error', error => console.error('Could not update the Discord user list:', error.message));
   req.end(body);
 }
-function sendSpeaking(person, campaignId) {
-  if (!person || currentSpeaker === person.id) return;
-  currentSpeaker = person.id;
-  console.log(`Speaking: ${person.name} [${campaignId}]`);
-  postJson('/api/speaker', { campaign: campaignId, speaker: person.id });
-}
-function clearSpeaking(person, campaignId) {
-  if (!person) return;
-  activeSpeakers.delete(`${campaignId}:${person.id}`);
-  if (currentSpeaker === person.id) {
-    currentSpeaker = null;
-    postJson('/api/speaker', { campaign: campaignId, speaker: null });
-  }
-}
-
 async function refresh() {
+  if(refreshing)return;
+  refreshing=true;
   try {
     const [nextConfig, state] = await Promise.all([getJson('/api/config'), getJson('/api/state')]);
     campaignConfig = nextConfig;
     const nextCampaign = campaignById(state.campaign)?.id || campaignConfig.campaigns[0]?.id || '';
     if (nextCampaign !== activeCampaign) {
+      resetVoice();
       activeCampaign = nextCampaign;
-      currentSpeaker = null;
-      for (const timer of pendingSpeakers.values()) clearTimeout(timer);
-      pendingSpeakers.clear(); activeSpeakers.clear();
-      if (state.sessions?.[activeCampaign]?.active) currentSpeaker = state.sessions[activeCampaign].active;
+      resetVoice();
     }
+    if(desired)void flushSpeakers();
     if (!client?.isReady() || !activeCampaign) return;
     const campaign = campaignById(activeCampaign);
     const channelId = campaign?.channelId;
     if (!channelId) {
-      if (connection) { connection.destroy(); connection = null; currentChannelId = null; currentCampaignId = null; }
+      if (connection) { const old=connection;connection=null;currentChannelId=null;currentCampaignId=null;resetVoice();old.destroy(); }
       return;
     }
     if (connection && currentChannelId === channelId && currentCampaignId === activeCampaign) return;
-    if (connection) connection.destroy();
+    if(connection){const old=connection;connection=null;old.destroy();}
+    resetVoice();
     connection = null; currentChannelId = null; currentCampaignId = null;
     const guild = await client.guilds.fetch(privateConfig.guildId);
     const channel = await guild.channels.fetch(channelId);
@@ -99,44 +109,50 @@ async function refresh() {
     connection = joinVoiceChannel({ channelId: channel.id, guildId: guild.id, adapterCreator: guild.voiceAdapterCreator, selfDeaf: false, selfMute: true });
     currentChannelId = channel.id;
     currentCampaignId = activeCampaign;
-    const connectionCampaignId = currentCampaignId;
-    connection.receiver.speaking.on('start', userId => {
-      const campaignId = connectionCampaignId;
-      const person = personForUser(campaignId, userId);
-      if (!person) return;
-      const key = `${campaignId}:${person.id}`;
-      activeSpeakers.add(key);
-      clearTimeout(pendingSpeakers.get(String(userId)));
-      pendingSpeakers.set(String(userId), setTimeout(() => {
-        pendingSpeakers.delete(String(userId));
-        if (activeSpeakers.has(key)) sendSpeaking(person, campaignId);
-      }, speakingDelayMs));
+    const joined=connection;
+    const connectionCampaignId=currentCampaignId;
+    const valid=()=>connection===joined&&activeCampaign===connectionCampaignId;
+    joined.receiver.speaking.on('start',userId=>{
+      if(!valid())return;
+      const person=personForUser(connectionCampaignId,userId);
+      if(!person){if(!unmapped.has(userId)){unmapped.add(userId);console.warn('Unmapped speaking Discord user:',String(userId));}return;}
+      speakingUsers.set(String(userId),person.id);
+      voice.change(person.id,true);
     });
-    connection.receiver.speaking.on('end', userId => {
-      const campaignId = connectionCampaignId;
-      const person = personForUser(campaignId, userId);
-      clearTimeout(pendingSpeakers.get(String(userId)));
-      pendingSpeakers.delete(String(userId));
-      clearSpeaking(person, campaignId);
+    joined.receiver.speaking.on('end',userId=>{
+      if(!valid())return;
+      const id=speakingUsers.get(String(userId));
+      speakingUsers.delete(String(userId));
+      if(id&&![...speakingUsers.values()].includes(id))voice.change(id,false);
     });
-    connection.once(VoiceConnectionStatus.Ready, () => {
+    joined.on(VoiceConnectionStatus.Ready,()=>{
+      if(!valid())return;
       console.log(`Listening in ${channel.name} for ${campaign.label}.`);
       publishRoster(channel);
     });
-    connection.on('error', error => console.error('Discord voice error:', error.message));
-    connection.on(VoiceConnectionStatus.Disconnected, async () => {
-      try { await Promise.race([entersState(connection, VoiceConnectionStatus.Signalling, 5_000), entersState(connection, VoiceConnectionStatus.Connecting, 5_000)]); }
-      catch { connection?.destroy(); connection = null; currentChannelId = null; currentCampaignId = null; }
+    joined.on('error',error=>console.error('Discord voice error:',error.message));
+    joined.on(VoiceConnectionStatus.Disconnected,async()=>{
+      if(!valid())return;
+      resetVoice();
+      try{await Promise.race([entersState(joined,VoiceConnectionStatus.Signalling,5000),entersState(joined,VoiceConnectionStatus.Connecting,5000)]);}
+      catch{if(connection===joined){connection=null;currentChannelId=null;currentCampaignId=null;joined.destroy();}}
+    });
+    joined.on(VoiceConnectionStatus.Destroyed,()=>{
+      if(connection===joined){connection=null;currentChannelId=null;currentCampaignId=null;resetVoice();}
     });
   } catch (error) {
     console.error('Could not update Discord voice connection:', error.message);
-  }
+  } finally {refreshing=false;}
 }
 
 client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
 client.on('voiceStateUpdate', (oldState, newState) => {
   if (newState.channelId === currentChannelId) publishRoster(newState.channel);
-  else if (oldState.channelId === currentChannelId) publishRoster(oldState.channel);
+  else if (oldState.channelId === currentChannelId) {
+    publishRoster(oldState.channel);
+    const id=speakingUsers.get(String(oldState.id));speakingUsers.delete(String(oldState.id));
+    if(id&&![...speakingUsers.values()].includes(id))voice.change(id,false);
+  }
 });
 client.once('clientReady', async () => {
   console.log(`Logged in as ${client.user.tag}`);
