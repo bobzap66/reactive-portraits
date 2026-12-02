@@ -20,6 +20,41 @@ async function read(tabId){
  }});
  return r?.result;
 }
+const artJobs=new Map(),artRetry=new Map();
+async function cacheArt(b,snapshot){
+ const source=snapshot?.available&&snapshot.combat?.active&&snapshot.combat?.npcTurn?.image;
+ if(typeof source!=='string'||source.length>4096)return;
+ const key=b.channel+'|'+source;if(artJobs.has(key)||Date.now()<(artRetry.get(key)||0))return;
+ const task=(async()=>{
+  const url=new URL(source);if(!['http:','https:'].includes(url.protocol)||url.username||url.password)return;
+  // Only fetch the exact active token URL in its paired GM page, not arbitrary URLs.
+  const headers={'Authorization':'Bearer '+b.secret};
+  const route='http://127.0.0.1:8766/api/npc-art';
+  const check=await fetch(route+'?campaign='+encodeURIComponent(b.campaign)+'&url='+encodeURIComponent(source),{headers,signal:AbortSignal.timeout(4000)});
+  if(check.status!==404)return;
+  const [r]=await chrome.scripting.executeScript({target:{tabId:b.tabId},world:'MAIN',args:[b.origin,b.world,source],func:async(origin,world,source)=>{
+   const g=globalThis.game,api=g?.modules?.get('greene-gaming-stream-director')?.api?.gmIntegration;
+   const active=()=>location.origin===origin&&g?.user?.isGM&&String(g.world?.id)===world&&api?.getSnapshot()?.combat?.npcTurn?.image===source;
+   if(!active())return null;
+   const url=new URL(source);
+   // Same-origin private assets, or Forge's asset CDN. Never send credentials to arbitrary hosts.
+   if(url.origin!==origin&&url.hostname!=='assets.forge-vtt.com')return null;
+   const response=await fetch(url.href,{credentials:url.origin===origin?'include':'omit',redirect:'error',signal:AbortSignal.timeout(6000)});
+   const type=(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+   if(!response.ok||!['image/webp','image/png','image/jpeg','image/gif'].includes(type)||!response.body)return null;
+   const max=2*1024*1024,reader=response.body.getReader();let size=0;const chunks=[];
+   try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>max){await reader.cancel();return null;}chunks.push(value);}}finally{reader.releaseLock();}
+   if(!size||!active())return null;
+   let binary='';for(const chunk of chunks)for(let i=0;i<chunk.length;i+=8192)binary+=String.fromCharCode(...chunk.subarray(i,i+8192));
+   return {type,data:btoa(binary)};
+  }});
+  if(!r?.result)return;
+  if(!(await live()).some(x=>x.channel===b.channel))return;
+  const result=await fetch(route,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({campaign:b.campaign,url:source,...r.result}),signal:AbortSignal.timeout(5000)});
+  if(!result.ok&&result.status!==409)throw Error('Artwork cache rejected: '+result.status);
+ })().catch(e=>console.warn('NPC artwork unavailable:',e.message)).finally(()=>{artJobs.delete(key);artRetry.set(key,Date.now()+10000);if(artRetry.size>256)artRetry.delete(artRetry.keys().next().value);});
+ artJobs.set(key,task);
+}
 async function send(b,snapshot){
  const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+b.secret},body:JSON.stringify({campaign:b.campaign,snapshot}),signal:AbortSignal.timeout(4000)});
  if(!response.ok)throw Error("Local controller rejected bridge: "+response.status);
@@ -87,7 +122,7 @@ async function reconcile(){
   try{
    const identity=await read(b.tabId);
    if(!identity?.snapshot?.available||identity.origin!==b.origin||identity.world!==b.world){await removeWhere(x=>x.channel===b.channel);continue;}
-   await send(b,identity.snapshot);
+   await send(b,identity.snapshot);void cacheArt(b,identity.snapshot);
    // A reload can destroy the page subscription without changing the tab ID.
    await install(b);
   }catch{await removeWhere(x=>x.channel===b.channel);}
@@ -117,7 +152,7 @@ chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
    const b=(await live()).find(b=>b.tabId===sender.tab.id&&b.channel===msg.channel&&b.world===msg.world&&sender.origin===b.origin);
    if(!b)return {error:"GM bridge unavailable"};
    if(msg.kind==="obs"){const identity=await read(b.tabId);if(!identity?.snapshot?.available||identity.origin!==b.origin||identity.world!==b.world)return {error:"GM bridge unavailable"};return {status:await obsRequest(b,msg.role,msg.expectedScene,msg.breakMinutes,msg.breakAction,msg.cueId,msg.minutes)};}
-   try{await send(b,msg.snapshot);return {ok:true};}catch(e){await removeWhere(x=>x.channel===b.channel);return {error:e.message};}
+   try{await send(b,msg.snapshot);void cacheArt(b,msg.snapshot);return {ok:true};}catch(e){await removeWhere(x=>x.channel===b.channel);return {error:e.message};}
   }).then(reply,e=>reply({error:e.message}));return true;
  }
  serial(async()=>{

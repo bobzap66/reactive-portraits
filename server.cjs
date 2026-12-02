@@ -4,6 +4,8 @@ const http = require('node:http');
 const { randomBytes } = require('node:crypto');
 const { matchesSecret, createStore } = require('./foundry-state.cjs');
 const foundryStore = createStore();
+const {createArtCache,MAX_IMAGE}=require('./npc-art-cache.cjs');
+const npcArt=createArtCache();
 const {createCombatSimulator}=require('./combat-simulator.cjs');
 const combatSimulator=createCombatSimulator();
 const {createOBS,roles,mapping,targetFor}=require('./obs.cjs');
@@ -168,6 +170,26 @@ const server = http.createServer(async (req, res) => {
       }
       return send(res,404,'Not found');
     }
+    if(pathname==='/api/npc-art'){
+      if(origin&&!/^chrome-extension:\/\/[a-p]{32}$/.test(origin))return send(res,403,'Extension requests only');
+      if(!matchesSecret(req.headers.authorization?.replace(/^Bearer /,''),pairingKey))return send(res,401,'Invalid pairing key');
+      const query=new URL(req.url,'http://127.0.0.1').searchParams;
+      if(!['GET','POST'].includes(req.method))return send(res,405,'Method not allowed');
+      const v=req.method==='POST'?await readBody(req,Math.ceil(MAX_IMAGE/3)*4+16384):{campaign:query.get('campaign'),url:query.get('url')};
+      const c=config.campaigns.find(c=>c.id===v.campaign);
+      const snapshot=foundryStore.get(v.campaign);
+      if(!c?.foundryEnabled||c.foundryNpcTurn!==true||!snapshot.available||!snapshot.combat.npcTurn?.image||snapshot.combat.npcTurn.image!==v.url)return send(res,409,'NPC artwork no longer active');
+      if(req.method==='GET')return send(res,npcArt.get(v.campaign,v.url)?204:404);
+      npcArt.put(v.campaign,v.url,v.data,v.type);return send(res,204);
+    }
+    if(pathname==='/api/npc-art/current'&&req.method==='GET'){
+      if(!allowOverlayRead(req.headers,localOrigins))return send(res,403,'Local overlay only');
+      const q=new URL(req.url,'http://127.0.0.1').searchParams,campaign=q.get('campaign');
+      const c=config.campaigns.find(c=>c.id===campaign),snapshot=foundryStore.get(campaign),url=snapshot.combat.npcTurn?.image;
+      if(campaign!==state.campaign||!c?.foundryEnabled||c.foundryNpcTurn!==true||!url||npcArt.key(campaign,url)!==q.get('key'))return send(res,404,'No active artwork');
+      const entry=npcArt.get(campaign,url);if(!entry)return send(res,404,'Artwork unavailable');
+      return send(res,200,entry.buffer,entry.type);
+    }
     if (pathname === '/api/foundry' && req.method === 'POST') {
       if (origin && !/^chrome-extension:\/\/[a-p]{32}$/.test(origin)) return send(res, 403, 'Extension requests only');
       if (!matchesSecret(req.headers.authorization?.replace(/^Bearer /,''), pairingKey)) return send(res, 401, 'Invalid pairing key');
@@ -182,7 +204,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === '/api/foundry/pair' && req.method === 'POST') {
       if ((origin && !localOrigins.includes(origin)) || req.headers['sec-fetch-site'] !== 'same-origin') return send(res,403,'Local controller only');
-      const nextKey=randomBytes(32).toString('hex');persistPairingKey(nextKey);pairingKey=nextKey;foundryStore.clear();
+      const nextKey=randomBytes(32).toString('hex');persistPairingKey(nextKey);pairingKey=nextKey;foundryStore.clear();npcArt.clear();
       return send(res,204);
     }
     if(pathname==='/api/combat-simulator'){
@@ -209,7 +231,13 @@ const server = http.createServer(async (req, res) => {
       const test=new URL(req.url,'http://127.0.0.1').searchParams.get('portrait')==='1';
       if(obs.getStatus().streaming||obs.getStatus().recording)combatSimulator.stop();
       const simulated=test&&campaign===state.campaign?combatSimulator.snapshot(campaign):null;
-      return send(res,200,JSON.stringify(simulated||foundryStore.get(campaign)),'application/json; charset=utf-8');
+      const snapshot=simulated||foundryStore.get(campaign);
+      const npc=snapshot.combat.npcTurn;
+      if(test&&!simulated&&npc){
+        const cached=npc.image&&campaign===state.campaign&&npcArt.get(campaign,npc.image);
+        return send(res,200,JSON.stringify({...snapshot,combat:{...snapshot.combat,npcTurn:{...npc,image:cached?'/api/npc-art/current?campaign='+encodeURIComponent(campaign)+'&key='+npcArt.key(campaign,npc.image)+'&v='+cached.etag:null}}}),'application/json; charset=utf-8');
+      }
+      return send(res,200,JSON.stringify(snapshot),'application/json; charset=utf-8');
     }
 
     if (req.method === 'POST' && origin && !localOrigins.includes(origin)) return send(res, 403, 'Local requests only');
