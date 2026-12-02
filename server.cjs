@@ -4,6 +4,8 @@ const http = require('node:http');
 const { randomBytes } = require('node:crypto');
 const { matchesSecret, createStore } = require('./foundry-state.cjs');
 const foundryStore = createStore();
+const {createCombatSimulator}=require('./combat-simulator.cjs');
+const combatSimulator=createCombatSimulator();
 const {createOBS,roles,mapping,targetFor}=require('./obs.cjs');
 const obs=createOBS();
 const {createCues}=require('./production-cues.cjs');
@@ -183,9 +185,31 @@ const server = http.createServer(async (req, res) => {
       const nextKey=randomBytes(32).toString('hex');persistPairingKey(nextKey);pairingKey=nextKey;foundryStore.clear();
       return send(res,204);
     }
+    if(pathname==='/api/combat-simulator'){
+      if(req.headers['sec-fetch-site']!=='same-origin'||(origin&&!localOrigins.includes(origin)))return send(res,403,'Local controller only');
+      if(req.method==='GET')return send(res,200,JSON.stringify(combatSimulator.status()),'application/json; charset=utf-8');
+      if(req.method==='POST'){
+        const v=await readBody(req,4096);
+        if(v.action==='stop'){combatSimulator.stop();return send(res,204);}
+        if(v.campaign!==state.campaign)return send(res,409,'Campaign changed');
+        const c=config.campaigns.find(c=>c.id===v.campaign);
+        if(!c)return send(res,400,'Unknown campaign');
+        if(obs.getStatus().streaming||obs.getStatus().recording){combatSimulator.stop();return send(res,409,'Stop streaming and recording before testing');}
+        if(v.action==='start'){if(!c.foundryEnabled||c.foundryNpcTurn!==true)return send(res,409,'Enable Foundry integration and public NPC turn banner first');combatSimulator.start(c.id,c.people.filter(p=>!state.sessions?.[c.id]?.absent?.[p.id]),'http://127.0.0.1:'+port);}
+        else if(v.action==='heartbeat'){if(!combatSimulator.touch(c.id))return send(res,409,'Simulator expired');}
+        else if(v.action==='step')combatSimulator.set(c.id,v.step,v.player);
+        else return send(res,400,'Invalid combat simulator action');
+        return send(res,204);
+      }
+      return send(res,405,'Method not allowed');
+    }
+    // Only the portrait renderer opts into synthetic snapshots. Live integrations keep real data.
     if (pathname === '/api/foundry' && req.method === 'GET') {
       const campaign = new URL(req.url,'http://127.0.0.1').searchParams.get('campaign');
-      return send(res,200,JSON.stringify(foundryStore.get(campaign)),'application/json; charset=utf-8');
+      const test=new URL(req.url,'http://127.0.0.1').searchParams.get('portrait')==='1';
+      if(obs.getStatus().streaming||obs.getStatus().recording)combatSimulator.stop();
+      const simulated=test&&campaign===state.campaign?combatSimulator.snapshot(campaign):null;
+      return send(res,200,JSON.stringify(simulated||foundryStore.get(campaign)),'application/json; charset=utf-8');
     }
 
     if (req.method === 'POST' && origin && !localOrigins.includes(origin)) return send(res, 403, 'Local requests only');
@@ -193,6 +217,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/config' && req.method === 'POST') {
       const nextConfig = validateConfig(await readBody(req));
       ensureCampaignAssetDirs(nextConfig.campaigns);
+      combatSimulator.stop();
       config = nextConfig;
       writeJson(configFile, config);
       const validCampaigns = new Set(config.campaigns.map(campaign => campaign.id));
@@ -223,6 +248,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/state' && req.method === 'POST') {
       const value = await readBody(req);
       if (!value || typeof value !== 'object' || !value.sessions || typeof value.sessions !== 'object') return send(res, 400, 'Invalid state');
+      if(value.campaign!==state.campaign)combatSimulator.stop();
       state = value;
       if (!config.campaigns.some(campaign => campaign.id === state.campaign)) state.campaign = config.campaigns[0]?.id || '';
       writeJson(stateFile, state);

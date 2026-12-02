@@ -300,6 +300,7 @@ function renderFoundry(){
  const status=$('#foundryStatus');
  if(status){const connected=foundryCampaign===campaign?.id&&foundryState?.available;status.textContent=!campaign?.foundryEnabled?'Foundry: disabled':connected?'Foundry: connected':'Foundry: waiting for GM bridge';status.dataset.connected=String(!!connected);}
  const data=campaign?.foundryEnabled&&foundryCampaign===campaign.id&&foundryState?.available?foundryState:null;
+ const testMarker=$('#combatTestMarker');testMarker.hidden=!data?.simulated;
  const npc=data?.combat?.active&&campaign?.foundryNpcTurn===true?data.combat.npcTurn:null;
  const banner=$('#npcTurnBanner');banner.hidden=!npc;
  const image=$('#npcTurnImage'),source=npc?.image||'';
@@ -331,7 +332,7 @@ async function refreshFoundry(){
  const campaign=activeCampaign();
  if(!campaign?.foundryEnabled){foundryState=null;renderFoundry();return;}
  if(foundryRequest)return;foundryRequest=true;
- try{const response=await fetch('/api/foundry?campaign='+encodeURIComponent(campaign.id),{cache:'no-store'});if(!response.ok)throw Error('Unavailable');const next=await response.json();if(activeCampaign()?.id===campaign.id){foundryCampaign=campaign.id;foundryState=next;renderFoundry();}}catch{foundryState=null;renderFoundry();}finally{foundryRequest=false;}
+ try{const response=await fetch('/api/foundry?campaign='+encodeURIComponent(campaign.id)+'&portrait=1',{cache:'no-store'});if(!response.ok)throw Error('Unavailable');const next=await response.json();if(activeCampaign()?.id===campaign.id){foundryCampaign=campaign.id;foundryState=next;renderFoundry();}}catch{foundryState=null;renderFoundry();}finally{foundryRequest=false;}
 }
 $('#foundryPair').onclick=async()=>{
  try{const response=await fetch('/api/foundry/pair');if(!response.ok)throw Error('Pairing unavailable');const data=await response.json();$('#pairCampaign').value=data.campaign;$('#pairKey').value=data.key;$('#pairDialog').showModal();}catch(e){setNotice(e.message);}
@@ -394,3 +395,17 @@ $('#obsSetup').onclick=async()=>{try{const campaign=activeCampaign();obsEditingC
 $('#obsSave').onclick=async()=>{if(obsSaving)return;obsSaving=true;obsRevision++;try{await obsFetch('config',{enabled:$('#obsEnabled').checked,port:Number($('#obsPort').value),password:$('#obsPassword').value,clearPassword:$('#obsClearPassword').checked});await loadOBS({connection:true,preserve:true});}catch(e){$('#obsConnectionStatus').textContent=e.message;}finally{obsSaving=false;}};
 $('#obsRefresh').onclick=async()=>{if(obsSaving)return;try{await loadOBS({preserve:true});}catch(e){$('#obsConnectionStatus').textContent=e.message;}};
 $('#obsSaveMappings').onclick=async()=>{if(obsSaving)return;obsSaving=true;obsRevision++;try{await obsFetch('mapping',{campaign:obsEditingCampaign,mappings:Object.fromEntries([...$('#obsMappings').querySelectorAll('select')].map(s=>[s.dataset.role,s.value]))});await loadOBS();$('#obsConnectionStatus').textContent='Scene mappings saved';}catch(e){$('#obsConnectionStatus').textContent=e.message;}finally{obsSaving=false;}};
+
+if(!params.has('overlay')){
+ const dialog=$('#combatTestDialog'),status=$('#combatTestStatus'),player=$('#combatTestPlayer');
+ const scenarios={cycle:['player','enemy','enemy2','ally','neutral','hidden','missing','broken','player','end'],consecutive:['player','enemy','enemy2','player','end'],privacy:['enemy','hidden','player','end'],artwork:['enemy','missing','broken','enemy2','end']};
+ let campaign=null,heartbeat=null,sequence=0,busy=false;
+ async function command(action,extra={}){const r=await fetch('/api/combat-simulator',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,campaign,...extra})});if(!r.ok)throw Error(await r.text());}
+ async function step(name){await command('step',{step:name,player:player.value});status.textContent='Current test: '+name;}
+ function halt(){sequence++;}
+ async function close(){halt();clearInterval(heartbeat);try{await command('stop');}catch(e){setNotice(e.message);}finally{dialog.close();campaign=null;void refreshFoundry();}}
+ $('#combatTest').onclick=async()=>{if(busy||dialog.open)return;busy=true;try{const c=activeCampaign();if(!c)throw Error('Select a campaign');campaign=c.id;await command('start');const response=await fetch('/api/combat-simulator');if(!response.ok)throw Error(await response.text());const s=await response.json();player.replaceChildren();for(const p of s.roster){const o=document.createElement('option');o.value=p.actorUuid;o.textContent=p.name;player.append(o);}status.textContent=s.roster.length?'Choose a test or scenario.':'No mapped player characters; NPC-only tests remain available.';dialog.showModal();heartbeat=setInterval(async()=>{try{await command('heartbeat');}catch(e){status.textContent=e.message;halt();clearInterval(heartbeat);}},4000);}catch(e){setNotice(e.message);}finally{busy=false;}};
+ for(const b of dialog.querySelectorAll('[data-combat-step]'))b.onclick=async()=>{halt();try{await step(b.dataset.combatStep);}catch(e){status.textContent=e.message;}};
+ for(const b of dialog.querySelectorAll('[data-combat-scenario]'))b.onclick=async()=>{halt();const id=sequence;try{for(const name of scenarios[b.dataset.combatScenario]){if(id!==sequence||!dialog.open)return;if(name==='player'&&!player.value)continue;await step(name);await new Promise(resolve=>setTimeout(resolve,2200));}if(id===sequence)status.textContent='Scenario complete';}catch(e){status.textContent=e.message;}};
+ $('#combatTestClose').onclick=close;dialog.addEventListener('cancel',e=>{e.preventDefault();void close();});
+}
