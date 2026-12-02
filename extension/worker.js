@@ -43,18 +43,22 @@ async function cacheArt(b,snapshot){
    const url=new URL(source);
    // Same-origin private assets, or Forge's asset CDN. Never send credentials to arbitrary hosts.
    if(url.origin!==origin&&url.hostname!=='assets.forge-vtt.com')return {error:'Source host not permitted'};
-   let response;try{response=await fetch(url.href,{credentials:url.origin===origin?'include':'omit',redirect:'error',signal:AbortSignal.timeout(6000)});}catch(e){return {error:'GM fetch failed: '+e.name+' '+e.message};}
+   let response;try{response=await fetch(url.href,{credentials:url.origin===origin?'include':'omit',redirect:'follow',signal:AbortSignal.timeout(6000)});}catch(e){return {error:'GM fetch failed: '+e.name+' '+e.message};}
+   // Fetch follows Forge's asset redirects just as the successful GM console request does.
+   // Browser credentials remain subject to browser origin/cookie policy.
+   let final;try{final=new URL(response.url);}catch{return {error:'Invalid final artwork URL'};}
+   if(!['https:','http:'].includes(final.protocol)||final.username||final.password||(final.origin!==origin&&final.hostname!=='assets.forge-vtt.com'))return {error:'Artwork redirect destination not permitted: '+final.hostname};
    const type=(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
    if(!response.ok||!['image/webp','image/png','image/jpeg','image/gif'].includes(type)||!response.body)return {error:'Image response rejected: HTTP '+response.status+' '+type};
    const max=2*1024*1024,reader=response.body.getReader();let size=0;const chunks=[];
    try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>max){await reader.cancel();return {error:'Image exceeds 2 MiB'};}chunks.push(value);}}finally{reader.releaseLock();}
    if(!size||!active())return {error:'Empty image or active turn changed during download'};
    let binary='';for(const chunk of chunks)for(let i=0;i<chunk.length;i+=8192)binary+=String.fromCharCode(...chunk.subarray(i,i+8192));
-   return {type,data:btoa(binary)};
+   return {type,data:btoa(binary),redirected:response.redirected,host:final.hostname};
   }});
   if(!r?.result){artLog(b,'GM script returned no result',r?.error||'');return;}
   if(r.result.error){artLog(b,'GM download rejected',r.result.error);return;}
-  artLog(b,'Image retrieved',r.result.type+'; '+r.result.data.length+' base64 characters');
+  artLog(b,'Image retrieved',r.result.type+'; '+r.result.data.length+' base64 characters; '+(r.result.redirected?'redirected to ':'from ')+r.result.host);
   if(!(await live()).some(x=>x.channel===b.channel)){artLog(b,'Pairing changed before upload');return;}
   const result=await fetch(route,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({campaign:b.campaign,url:source,...r.result}),signal:AbortSignal.timeout(5000)});
   if(!result.ok){artLog(b,'Upload rejected','HTTP '+result.status+' '+(await result.text()).slice(0,120));return;}
@@ -145,7 +149,7 @@ async function reconcile(){
   }catch{}
  }
 }
-async function start(){console.info('[NPC art] Foundry Bridge 1.4.1 diagnostics enabled');await chrome.alarms.create("heartbeat",{periodInMinutes:0.5});await reconcile();}
+async function start(){console.info('[NPC art] Foundry Bridge 1.4.2 diagnostics enabled');await chrome.alarms.create("heartbeat",{periodInMinutes:0.5});await reconcile();}
 chrome.runtime.onInstalled.addListener(()=>void serial(start));
 chrome.runtime.onStartup.addListener(()=>void serial(start));
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==="heartbeat")void serial(reconcile);});
