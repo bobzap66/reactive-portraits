@@ -6,6 +6,10 @@ function matchesSecret(provided,expected){
  const a=Buffer.from(provided),b=Buffer.from(expected);
  return a.length===b.length&&timingSafeEqual(a,b);
 }
+function sanitizeNpcImage(src){
+ if(typeof src!=='string'||!src.trim()||src.length>4096)return null;
+ try{const url=new URL(src);if(!['http:','https:'].includes(url.protocol)||url.username||url.password||/\.(?:webm|mp4|mov|m4v|ogv)$/i.test(url.pathname))return null;return url.href.length<=4096?url.href:null;}catch{return null;}
+}
 function sanitizeSnapshot(value){
  if(!value||value.apiVersion!==1||typeof value.available!=='boolean')throw Error('Unsupported snapshot');
  if(!value.available)return {available:false,combat:{active:false},characters:[]};
@@ -19,7 +23,7 @@ function sanitizeSnapshot(value){
   rows.push({actorUuid:c.actorUuid,name:c.name.slice(0,120),health,inCombat:active&&c.inCombat===true,activeTurn:active&&c.inCombat===true&&c.activeTurn===true});
  }
  const npc=value.combat?.npcTurn;
- const npcTurn=active&&!rows.some(c=>c.activeTurn)&&npc&&['enemy','ally','neutral'].includes(npc.disposition)?{name:typeof npc.name==='string'&&npc.name.trim()?npc.name.trim().slice(0,120):null,disposition:npc.disposition}:null;
+ const npcTurn=active&&!rows.some(c=>c.activeTurn)&&npc&&['enemy','ally','neutral'].includes(npc.disposition)?{name:typeof npc.name==='string'&&npc.name.trim()?npc.name.trim().slice(0,120):null,disposition:npc.disposition,image:sanitizeNpcImage(npc.image)}:null;
  return {available:true,combat:{active,npcTurn},characters:rows};
 }
 function createStore({ttl=12000,now=Date.now}={}){

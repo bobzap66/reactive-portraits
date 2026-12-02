@@ -302,6 +302,14 @@ function renderFoundry(){
  const data=campaign?.foundryEnabled&&foundryCampaign===campaign.id&&foundryState?.available?foundryState:null;
  const npc=data?.combat?.active&&campaign?.foundryNpcTurn===true?data.combat.npcTurn:null;
  const banner=$('#npcTurnBanner');banner.hidden=!npc;
+ const image=$('#npcTurnImage'),source=npc?.image||'';
+ // Do not restart a load or unhide a failed image on each polling tick.
+ if((image.dataset.source||'')!==source){
+  image.dataset.source=source;image.hidden=true;
+  image.onload=()=>{if(image.dataset.source===source&&source)image.hidden=false;};
+  image.onerror=()=>{if(image.dataset.source===source)image.hidden=true;};
+  if(source)image.src=source;else image.removeAttribute('src');
+ }
  if(npc){banner.dataset.disposition=npc.disposition;$('#npcTurnLabel').textContent={enemy:'ENEMY TURN',ally:'ALLY TURN',neutral:'NPC TURN'}[npc.disposition];$('#npcTurnName').textContent=npc.name||'Unnamed combatant';}
  else{delete banner.dataset.disposition;$('#npcTurnLabel').textContent='';$('#npcTurnName').textContent='';}
  for(const card of cards.querySelectorAll('.portrait-card')){
