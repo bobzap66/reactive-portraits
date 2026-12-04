@@ -2,8 +2,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const { randomBytes } = require('node:crypto');
-const { matchesSecret, createStore } = require('./foundry-state.cjs');
+const { matchesSecret, createStore, npcSources } = require('./foundry-state.cjs');
 const foundryStore = createStore();
+const {createArtCache,MAX_IMAGE}=require('./npc-art-cache.cjs');
+const npcArt=createArtCache();
+const {createCombatSimulator}=require('./combat-simulator.cjs');
+const combatSimulator=createCombatSimulator();
 const {createOBS,roles,mapping,targetFor}=require('./obs.cjs');
 const obs=createOBS();
 const {createCues}=require('./production-cues.cjs');
@@ -27,6 +31,14 @@ if (!config) {
 }
 let state = readJson(stateFile, { campaign: config.campaigns[0]?.id || '', sessions: {} });
 let discordUsers = [];
+const {createSimulator}=require('./voice-simulator.cjs');
+function setSpeakers(id,requested){
+ const people=config.campaigns.find(c=>c.id===id)?.people||[];
+ const speakers=[...new Set(requested)].filter(id=>people.some(p=>p.id===id));
+ state.sessions||={};state.sessions[id]||={active:null,absent:{},crops:{}};
+ state.sessions[id].activeSpeakers=speakers;state.sessions[id].active=speakers.at(-1)||null;
+}
+const simulator=createSimulator({publish:setSpeakers});
 const obsFile=path.join(root,'obs-config.json');
 let obsConfig=readJson(obsFile,{enabled:false,port:4455,password:'',campaigns:{}});
 obsConfig={enabled:obsConfig.enabled===true,port:Number.isInteger(obsConfig.port)&&obsConfig.port>0&&obsConfig.port<65536?obsConfig.port:4455,password:typeof obsConfig.password==='string'?obsConfig.password:'',campaigns:obsConfig.campaigns||{},cueKey:typeof obsConfig.cueKey==='string'&&/^[a-f0-9]{64}$/.test(obsConfig.cueKey)?obsConfig.cueKey:randomBytes(32).toString('hex')};
@@ -77,6 +89,9 @@ function validateConfig(value) {
   const ids = new Set();
   for (const campaign of value.campaigns) {
     if (!campaign.id || !campaign.label || !Array.isArray(campaign.people)) throw new Error('Each campaign needs an ID, label, and people list.');
+    for(const [key,min,max] of [['npcPortraitSize',40,160],['npcPortraitZoom',50,250]])if(campaign[key]!==undefined&&(!Number.isFinite(campaign[key])||campaign[key]<min||campaign[key]>max))throw Error('Invalid NPC portrait setting: '+key);
+    if(campaign.npcArtwork!==undefined&&!['actor','token','none'].includes(campaign.npcArtwork))throw Error('Invalid NPC artwork preference');
+    if(campaign.foundryNpcTurn!==undefined&&typeof campaign.foundryNpcTurn!=='boolean')throw Error('Invalid NPC turn preference.');
     if (campaign.absentDisplay!==undefined && !['dim','hide','collapse'].includes(campaign.absentDisplay)) throw new Error('Invalid absent player display.');
     campaignAssetDir(campaign.id);
     if (ids.has(campaign.id)) throw new Error(`Campaign ID “${campaign.id}” is used more than once.`);
@@ -165,6 +180,26 @@ const server = http.createServer(async (req, res) => {
       }
       return send(res,404,'Not found');
     }
+    if(pathname==='/api/npc-art'){
+      if(origin&&!/^chrome-extension:\/\/[a-p]{32}$/.test(origin))return send(res,403,'Extension requests only');
+      if(!matchesSecret(req.headers.authorization?.replace(/^Bearer /,''),pairingKey))return send(res,401,'Invalid pairing key');
+      const query=new URL(req.url,'http://127.0.0.1').searchParams;
+      if(!['GET','POST'].includes(req.method))return send(res,405,'Method not allowed');
+      const v=req.method==='POST'?await readBody(req,Math.ceil(MAX_IMAGE/3)*4+16384):{campaign:query.get('campaign'),url:query.get('url')};
+      const c=config.campaigns.find(c=>c.id===v.campaign);
+      const snapshot=foundryStore.get(v.campaign);
+      if(!snapshot.available||!npcSources(c,snapshot.combat.npcTurn).includes(v.url))return send(res,409,'NPC artwork no longer active');
+      if(req.method==='GET')return send(res,npcArt.get(v.campaign,v.url)?204:404);
+      npcArt.put(v.campaign,v.url,v.data,v.type);return send(res,204);
+    }
+    if(pathname==='/api/npc-art/current'&&req.method==='GET'){
+      if(!allowOverlayRead(req.headers,localOrigins))return send(res,403,'Local overlay only');
+      const q=new URL(req.url,'http://127.0.0.1').searchParams,campaign=q.get('campaign');
+      const c=config.campaigns.find(c=>c.id===campaign),snapshot=foundryStore.get(campaign),url=npcSources(c,snapshot.combat.npcTurn).find(src=>npcArt.key(campaign,src)===q.get('key'));
+      if(campaign!==state.campaign||!c?.foundryEnabled||c.foundryNpcTurn!==true||!url||npcArt.key(campaign,url)!==q.get('key'))return send(res,404,'No active artwork');
+      const entry=npcArt.get(campaign,url);if(!entry)return send(res,404,'Artwork unavailable');
+      return send(res,200,entry.buffer,entry.type);
+    }
     if (pathname === '/api/foundry' && req.method === 'POST') {
       if (origin && !/^chrome-extension:\/\/[a-p]{32}$/.test(origin)) return send(res, 403, 'Extension requests only');
       if (!matchesSecret(req.headers.authorization?.replace(/^Bearer /,''), pairingKey)) return send(res, 401, 'Invalid pairing key');
@@ -179,12 +214,45 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === '/api/foundry/pair' && req.method === 'POST') {
       if ((origin && !localOrigins.includes(origin)) || req.headers['sec-fetch-site'] !== 'same-origin') return send(res,403,'Local controller only');
-      const nextKey=randomBytes(32).toString('hex');persistPairingKey(nextKey);pairingKey=nextKey;foundryStore.clear();
+      const nextKey=randomBytes(32).toString('hex');persistPairingKey(nextKey);pairingKey=nextKey;foundryStore.clear();npcArt.clear();
       return send(res,204);
     }
+    if(pathname==='/api/combat-simulator'){
+      if(req.headers['sec-fetch-site']!=='same-origin'||(origin&&!localOrigins.includes(origin)))return send(res,403,'Local controller only');
+      if(req.method==='GET')return send(res,200,JSON.stringify(combatSimulator.status()),'application/json; charset=utf-8');
+      if(req.method==='POST'){
+        const v=await readBody(req,4096);
+        if(v.action==='stop'){combatSimulator.stop();return send(res,204);}
+        if(v.campaign!==state.campaign)return send(res,409,'Campaign changed');
+        const c=config.campaigns.find(c=>c.id===v.campaign);
+        if(!c)return send(res,400,'Unknown campaign');
+        if(obs.getStatus().streaming||obs.getStatus().recording){combatSimulator.stop();return send(res,409,'Stop streaming and recording before testing');}
+        if(v.action==='start'){if(!c.foundryEnabled||c.foundryNpcTurn!==true)return send(res,409,'Enable Foundry integration and public NPC turn banner first');combatSimulator.start(c.id,c.people.filter(p=>!state.sessions?.[c.id]?.absent?.[p.id]),'http://127.0.0.1:'+port);}
+        else if(v.action==='heartbeat'){if(!combatSimulator.touch(c.id))return send(res,409,'Simulator expired');}
+        else if(v.action==='step')combatSimulator.set(c.id,v.step,v.player);
+        else return send(res,400,'Invalid combat simulator action');
+        return send(res,204);
+      }
+      return send(res,405,'Method not allowed');
+    }
+    // Only the portrait renderer opts into synthetic snapshots. Live integrations keep real data.
     if (pathname === '/api/foundry' && req.method === 'GET') {
       const campaign = new URL(req.url,'http://127.0.0.1').searchParams.get('campaign');
-      return send(res,200,JSON.stringify(foundryStore.get(campaign)),'application/json; charset=utf-8');
+      const test=new URL(req.url,'http://127.0.0.1').searchParams.get('portrait')==='1';
+      if(obs.getStatus().streaming||obs.getStatus().recording){combatSimulator.stop();simulator.stop();}
+      const simulated=test&&campaign===state.campaign?combatSimulator.snapshot(campaign):null;
+      const snapshot=simulated||foundryStore.get(campaign);
+      const npc=snapshot.combat.npcTurn;
+      if(test&&npc){
+        const c=config.campaigns.find(c=>c.id===campaign);
+        const sources=npcSources(c,npc);
+        const source=campaign===state.campaign?sources.find(src=>simulated||npcArt.get(campaign,src)):null;
+        const cached=!simulated&&source?npcArt.get(campaign,source):null;
+        const image=simulated?source||null:cached?'/api/npc-art/current?campaign='+encodeURIComponent(campaign)+'&key='+npcArt.key(campaign,source)+'&v='+cached.etag:null;
+        const {actorImage,...publicNpc}=npc;
+        return send(res,200,JSON.stringify({...snapshot,combat:{...snapshot.combat,npcTurn:{...publicNpc,image,artworkKind:source&&source===actorImage?'actor':'token'}}}),'application/json; charset=utf-8');
+      }
+      return send(res,200,JSON.stringify(snapshot),'application/json; charset=utf-8');
     }
 
     if (req.method === 'POST' && origin && !localOrigins.includes(origin)) return send(res, 403, 'Local requests only');
@@ -192,6 +260,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/config' && req.method === 'POST') {
       const nextConfig = validateConfig(await readBody(req));
       ensureCampaignAssetDirs(nextConfig.campaigns);
+      combatSimulator.stop();
       config = nextConfig;
       writeJson(configFile, config);
       const validCampaigns = new Set(config.campaigns.map(campaign => campaign.id));
@@ -211,6 +280,23 @@ const server = http.createServer(async (req, res) => {
         .sort((a, b) => a.localeCompare(b));
       return send(res, 200, JSON.stringify(files), 'application/json; charset=utf-8');
     }
+    if(pathname==='/api/voice-simulator'){
+      if(req.headers['sec-fetch-site']!=='same-origin'||(origin&&!localOrigins.includes(origin)))return send(res,403,'Local controller only');
+      if(req.method==='GET')return send(res,200,JSON.stringify(simulator.status()),'application/json; charset=utf-8');
+      if(req.method==='POST'){
+        const v=await readBody(req,4096);
+        if(v.action==='stop'){simulator.stop();return send(res,204);}
+        if(v.campaign!==state.campaign)return send(res,409,'Campaign changed');
+        if(obs.getStatus().streaming||obs.getStatus().recording){simulator.stop();return send(res,409,'Stop streaming and recording before testing');}
+        if(v.action==='start'){const campaign=config.campaigns.find(c=>c.id===state.campaign);if(!campaign)return send(res,400,'Unknown campaign');simulator.start(campaign.id,campaign.people.filter(p=>!state.sessions?.[campaign.id]?.absent?.[p.id]).map(p=>p.id));}
+        else if(simulator.status().campaign!==v.campaign)return send(res,409,'Start simulator first');
+        else if(v.action==='speech'&&typeof v.speaking==='boolean')simulator.change(v.person,v.speaking);
+        else if(v.action==='scenario')simulator.run(v.name);
+        else return send(res,400,'Invalid simulator action');
+        return send(res,204);
+      }
+      return send(res,405,'Method not allowed');
+    }
     if (pathname === '/api/state' && req.method === 'GET') return send(res, 200, JSON.stringify(state), 'application/json; charset=utf-8');
     if (pathname === '/api/discord/users' && req.method === 'GET') return send(res, 200, JSON.stringify(discordUsers), 'application/json; charset=utf-8');
     if (pathname === '/api/discord/users' && req.method === 'POST') {
@@ -222,6 +308,15 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/state' && req.method === 'POST') {
       const value = await readBody(req);
       if (!value || typeof value !== 'object' || !value.sessions || typeof value.sessions !== 'object') return send(res, 400, 'Invalid state');
+      // Speaker events have a dedicated endpoint; stale crop/absence saves must not overwrite them.
+      for(const [id,session] of Object.entries(value.sessions)){
+        if(!session||typeof session!=='object')return send(res,400,'Invalid session');
+        const old=state.sessions?.[id];
+        session.active=old?.active??null;
+        session.activeSpeakers=old?.activeSpeakers??(old?.active?[old.active]:[]);
+      }
+      if(value.campaign!==state.campaign&&simulator.status().campaign){simulator.stop();for(const session of Object.values(value.sessions)){session.active=null;session.activeSpeakers=[];}}
+      if(value.campaign!==state.campaign)combatSimulator.stop();
       state = value;
       if (!config.campaigns.some(campaign => campaign.id === state.campaign)) state.campaign = config.campaigns[0]?.id || '';
       writeJson(stateFile, state);
@@ -232,8 +327,10 @@ const server = http.createServer(async (req, res) => {
       if (!config.campaigns.some(campaign => campaign.id === value.campaign)) return send(res, 400, 'Unknown campaign');
       state.sessions = state.sessions || {};
       state.sessions[value.campaign] = state.sessions[value.campaign] || { active: null, absent: {}, crops: {} };
-      state.sessions[value.campaign].active = value.speaker || null;
-      state.campaign = value.campaign;
+      if(value.campaign!==state.campaign)return send(res,409,'Campaign no longer active');
+      if(simulator.status().campaign)return send(res,409,'Voice simulator is active');
+      const requested=Array.isArray(value.speakers)?value.speakers:(value.speaker?[value.speaker]:[]);
+      setSpeakers(value.campaign,requested);
       writeJson(stateFile, state);
       return send(res, 204);
     }

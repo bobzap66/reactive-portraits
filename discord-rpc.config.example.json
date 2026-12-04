@@ -3,5 +3,6 @@
   "clientSecret": "PASTE_DISCORD_APPLICATION_SECRET_HERE",
   "redirectUri": "http://127.0.0.1/callback",
   "scopes": ["rpc", "identify", "rpc.voice.read"],
-  "speakingDelayMs": 500
+  "activationDelayMs": 100,
+  "releaseDelayMs": 500
 }

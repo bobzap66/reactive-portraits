@@ -84,7 +84,7 @@ function render() {
     const crop = session.crops[person.id] ||= defaultCrop(person);
     const card = document.createElement('article');
     card.dataset.personId=person.id;
-    card.className = `portrait-card${session.active === person.id ? ' speaking' : ''}${session.absent[person.id] ? ' absent' : ''}`;
+    card.className = `portrait-card${(session.activeSpeakers ?? [session.active]).includes(person.id) ? ' speaking' : ''}${session.absent[person.id] ? ' absent' : ''}`;
     const button = document.createElement('button');
     button.className = 'portrait-button';
     button.type = 'button';
@@ -111,7 +111,12 @@ function render() {
     const fill=document.createElement('span');fill.className='foundry-health-fill';const temp=document.createElement('span');temp.className='foundry-health-temp';hp.append(fill,temp);
     button.append(backdrop, image, shade, name, role, turn, hp);
 
-    button.onclick = async () => { session.active = session.active === person.id ? null : person.id; render(); await saveState(); };
+    button.onclick = async () => {
+      const speaker=(session.activeSpeakers??[session.active]).includes(person.id)?null:person.id;
+      const response=await fetch('/api/speaker',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaign:campaign.id,speaker})});
+      if(!response.ok){setNotice(await response.text());return;}
+      session.active=speaker;session.activeSpeakers=speaker?[speaker]:[];render();
+    };
     card.append(button);
     if (!params.has('overlay')) {
       const tools = document.createElement('div'); tools.className = 'card-tools';
@@ -160,7 +165,7 @@ $('#saveCampaign').onclick = async () => {
     return { id, name, role, image, discordId, foundryActorUuid };
   }).filter(person => person.name);
   if (!people.length) return alert('Add at least one participant.');
-  const campaign = { absentDisplay:normalizeAbsentDisplay($('#absentDisplay').value), foundryEnabled:$('#foundryEnabled').checked, foundryHealth:$('#foundryHealth').checked, foundryTurn:$('#foundryTurn').checked, id: editingId || slug(label), label, title: $('#campaignTitle').value.trim(), channelId: $('#channelId').value.trim(), people };
+  const campaign = { absentDisplay:normalizeAbsentDisplay($('#absentDisplay').value), foundryEnabled:$('#foundryEnabled').checked, foundryHealth:$('#foundryHealth').checked, foundryTurn:$('#foundryTurn').checked, foundryNpcTurn:$('#foundryNpcTurn').checked, npcArtwork:$('#npcArtwork').value, npcPortraitSize:Math.min(160,Math.max(40,Number($('#npcPortraitSize').value)||80)), npcPortraitZoom:Math.min(250,Math.max(50,Number($('#npcPortraitZoom').value)||150)), id: editingId || slug(label), label, title: $('#campaignTitle').value.trim(), channelId: $('#channelId').value.trim(), people };
   if (!campaign.id) campaign.id = `campaign-${Date.now()}`;
   if (!editingId && config.campaigns.some(item => item.id === campaign.id)) campaign.id = `${campaign.id}-${Date.now().toString(36)}`;
   if (config.campaigns.some(item => item.id !== editingId && item.id === campaign.id)) return alert('A campaign with that name already exists.');
@@ -223,6 +228,10 @@ async function beginEdit(campaign) {
   $('#foundryEnabled').checked=campaign.foundryEnabled===true;
   $('#foundryHealth').checked=campaign.foundryHealth!==false;
   $('#foundryTurn').checked=campaign.foundryTurn!==false;
+   $('#foundryNpcTurn').checked=campaign.foundryNpcTurn===true;
+   $('#npcArtwork').value=campaign.npcArtwork??'token';
+   $('#npcPortraitSize').value=campaign.npcPortraitSize??80;
+   $('#npcPortraitZoom').value=campaign.npcPortraitZoom??150;
   updateAssetHint();
   $('#deleteCampaign').hidden = !editingId;
   peopleEditor.replaceChildren();
@@ -299,6 +308,22 @@ function renderFoundry(){
  const status=$('#foundryStatus');
  if(status){const connected=foundryCampaign===campaign?.id&&foundryState?.available;status.textContent=!campaign?.foundryEnabled?'Foundry: disabled':connected?'Foundry: connected':'Foundry: waiting for GM bridge';status.dataset.connected=String(!!connected);}
  const data=campaign?.foundryEnabled&&foundryCampaign===campaign.id&&foundryState?.available?foundryState:null;
+ const testMarker=$('#combatTestMarker');testMarker.hidden=!data?.simulated;
+ const npc=data?.combat?.active&&campaign?.foundryNpcTurn===true?data.combat.npcTurn:null;
+ const banner=$('#npcTurnBanner');banner.hidden=!npc;
+ const image=$('#npcTurnImage'),art=$('#npcTurnArt'),source=npc?.image||'';
+ banner.dataset.artworkKind=npc?.artworkKind==='actor'?'actor':'token';
+ banner.style.setProperty('--npc-portrait-size',Math.min(160,Math.max(40,Number(campaign?.npcPortraitSize)||80))+'px');
+ banner.style.setProperty('--npc-portrait-zoom',String(Math.min(250,Math.max(50,Number(campaign?.npcPortraitZoom)||150))/100));
+ // Do not restart a load or unhide a failed image on each polling tick.
+ if((image.dataset.source||'')!==source){
+  image.dataset.source=source;art.hidden=true;
+  image.onload=()=>{if(image.dataset.source===source&&source)art.hidden=false;};
+  image.onerror=()=>{if(image.dataset.source===source)art.hidden=true;};
+  if(source)image.src=source;else image.removeAttribute('src');
+ }
+ if(npc){banner.dataset.disposition=npc.disposition;$('#npcTurnLabel').textContent={enemy:'ENEMY TURN',ally:'ALLY TURN',neutral:'NPC TURN'}[npc.disposition];$('#npcTurnName').textContent=npc.name||'Unnamed combatant';}
+ else{delete banner.dataset.disposition;$('#npcTurnLabel').textContent='';$('#npcTurnName').textContent='';}
  for(const card of cards.querySelectorAll('.portrait-card')){
   const person=campaign?.people.find(p=>p.id===card.dataset.personId);
   const matches=data?.characters.filter(c=>c.actorUuid===person?.foundryActorUuid)||[];
@@ -318,7 +343,7 @@ async function refreshFoundry(){
  const campaign=activeCampaign();
  if(!campaign?.foundryEnabled){foundryState=null;renderFoundry();return;}
  if(foundryRequest)return;foundryRequest=true;
- try{const response=await fetch('/api/foundry?campaign='+encodeURIComponent(campaign.id),{cache:'no-store'});if(!response.ok)throw Error('Unavailable');const next=await response.json();if(activeCampaign()?.id===campaign.id){foundryCampaign=campaign.id;foundryState=next;renderFoundry();}}catch{foundryState=null;renderFoundry();}finally{foundryRequest=false;}
+ try{const response=await fetch('/api/foundry?campaign='+encodeURIComponent(campaign.id)+'&portrait=1',{cache:'no-store'});if(!response.ok)throw Error('Unavailable');const next=await response.json();if(activeCampaign()?.id===campaign.id){foundryCampaign=campaign.id;foundryState=next;renderFoundry();}}catch{foundryState=null;renderFoundry();}finally{foundryRequest=false;}
 }
 $('#foundryPair').onclick=async()=>{
  try{const response=await fetch('/api/foundry/pair');if(!response.ok)throw Error('Pairing unavailable');const data=await response.json();$('#pairCampaign').value=data.campaign;$('#pairKey').value=data.key;$('#pairDialog').showModal();}catch(e){setNotice(e.message);}
@@ -381,3 +406,37 @@ $('#obsSetup').onclick=async()=>{try{const campaign=activeCampaign();obsEditingC
 $('#obsSave').onclick=async()=>{if(obsSaving)return;obsSaving=true;obsRevision++;try{await obsFetch('config',{enabled:$('#obsEnabled').checked,port:Number($('#obsPort').value),password:$('#obsPassword').value,clearPassword:$('#obsClearPassword').checked});await loadOBS({connection:true,preserve:true});}catch(e){$('#obsConnectionStatus').textContent=e.message;}finally{obsSaving=false;}};
 $('#obsRefresh').onclick=async()=>{if(obsSaving)return;try{await loadOBS({preserve:true});}catch(e){$('#obsConnectionStatus').textContent=e.message;}};
 $('#obsSaveMappings').onclick=async()=>{if(obsSaving)return;obsSaving=true;obsRevision++;try{await obsFetch('mapping',{campaign:obsEditingCampaign,mappings:Object.fromEntries([...$('#obsMappings').querySelectorAll('select')].map(s=>[s.dataset.role,s.value]))});await loadOBS();$('#obsConnectionStatus').textContent='Scene mappings saved';}catch(e){$('#obsConnectionStatus').textContent=e.message;}finally{obsSaving=false;}};
+
+if(!params.has('overlay')){
+ const dialog=$('#voiceDialog'),status=$('#voiceTestStatus'),people=$('#voiceTestPeople');
+ let testCampaign=null,poll=null,busy=false;
+ async function call(action,extra={}){const r=await fetch('/api/voice-simulator',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaign:testCampaign,action,...extra})});if(!r.ok)throw Error(await r.text());}
+ async function refreshTest(){
+  if(!dialog.open||busy)return;
+  try{const r=await fetch('/api/voice-simulator',{cache:'no-store'});if(!r.ok)throw Error(await r.text());const v=await r.json();if(v.campaign!==testCampaign){status.textContent='Simulator stopped. Close and reopen to restart.';people.replaceChildren();return;}
+   status.textContent=v.running?'Running '+v.running:'Manual mode';
+   for(const b of people.children){const raw=v.raw.includes(b.dataset.person),lit=v.active.includes(b.dataset.person);b.dataset.raw=String(raw);b.textContent=b.dataset.name+' — '+(raw?'Speaking':lit?'Releasing':'Silent');b.setAttribute('aria-pressed',String(raw));b.style.borderColor=lit?'#e1bd72':'';b.disabled=!!v.running;}
+  }catch(e){status.textContent=e.message;}
+ }
+ async function perform(fn){if(busy)return;busy=true;try{await fn();}catch(e){status.textContent=e.message;}finally{busy=false;await refreshTest();}}
+ $('#voiceTest').onclick=()=>perform(async()=>{const c=activeCampaign();if(!c)throw Error('Select a campaign');testCampaign=c.id;await call('start');people.replaceChildren();for(const p of c.people.filter(p=>!currentSession(c.id).absent[p.id])){const b=document.createElement('button');b.dataset.person=p.id;b.dataset.name=p.name;b.dataset.raw='false';b.textContent=p.name;b.onclick=()=>perform(()=>call('speech',{person:p.id,speaking:b.dataset.raw!=='true'}));people.append(b);}dialog.show();poll=setInterval(refreshTest,250);});
+ for(const b of dialog.querySelectorAll('[data-voice-scenario]'))b.onclick=()=>perform(()=>call('scenario',{name:b.dataset.voiceScenario}));
+ $('#voiceTestReset').onclick=()=>perform(()=>call('start'));
+ async function close(){await perform(async()=>{await call('stop');clearInterval(poll);dialog.close();testCampaign=null;});}
+ $('#voiceTestClose').onclick=close;dialog.addEventListener('cancel',e=>{e.preventDefault();void close();});
+ window.addEventListener('pagehide',()=>{if(dialog.open)navigator.sendBeacon('/api/voice-simulator',new Blob([JSON.stringify({action:'stop'})],{type:'application/json'}));});
+}
+
+if(!params.has('overlay')){
+ const dialog=$('#combatTestDialog'),status=$('#combatTestStatus'),player=$('#combatTestPlayer');
+ const scenarios={cycle:['player','enemy','enemy2','ally','neutral','hidden','missing','broken','player','end'],consecutive:['player','enemy','enemy2','player','end'],privacy:['enemy','hidden','player','end'],artwork:['enemy','missing','broken','enemy2','end']};
+ let campaign=null,heartbeat=null,sequence=0,busy=false;
+ async function command(action,extra={}){const r=await fetch('/api/combat-simulator',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,campaign,...extra})});if(!r.ok)throw Error(await r.text());}
+ async function step(name){await command('step',{step:name,player:player.value});status.textContent='Current test: '+name;}
+ function halt(){sequence++;}
+ async function close(){halt();clearInterval(heartbeat);try{await command('stop');}catch(e){setNotice(e.message);}finally{dialog.close();campaign=null;void refreshFoundry();}}
+ $('#combatTest').onclick=async()=>{if(busy||dialog.open)return;busy=true;try{const c=activeCampaign();if(!c)throw Error('Select a campaign');campaign=c.id;await command('start');const response=await fetch('/api/combat-simulator');if(!response.ok)throw Error(await response.text());const s=await response.json();player.replaceChildren();for(const p of s.roster){const o=document.createElement('option');o.value=p.actorUuid;o.textContent=p.name;player.append(o);}status.textContent=s.roster.length?'Choose a test or scenario.':'No mapped player characters; NPC-only tests remain available.';dialog.show();heartbeat=setInterval(async()=>{try{await command('heartbeat');}catch(e){status.textContent=e.message;halt();clearInterval(heartbeat);}},4000);}catch(e){setNotice(e.message);}finally{busy=false;}};
+ for(const b of dialog.querySelectorAll('[data-combat-step]'))b.onclick=async()=>{halt();try{await step(b.dataset.combatStep);}catch(e){status.textContent=e.message;}};
+ for(const b of dialog.querySelectorAll('[data-combat-scenario]'))b.onclick=async()=>{halt();const id=sequence;try{for(const name of scenarios[b.dataset.combatScenario]){if(id!==sequence||!dialog.open)return;if(name==='player'&&!player.value)continue;await step(name);await new Promise(resolve=>setTimeout(resolve,2200));}if(id===sequence)status.textContent='Scenario complete';}catch(e){status.textContent=e.message;}};
+ $('#combatTestClose').onclick=close;dialog.addEventListener('cancel',e=>{e.preventDefault();void close();});
+}
