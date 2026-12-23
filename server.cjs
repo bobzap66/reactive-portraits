@@ -341,4 +341,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(port, '127.0.0.1', () => console.log(`Reactive Portraits is ready at http://127.0.0.1:${port}`));
+server.listen(port, '127.0.0.1', () => {
+  console.log(`Reactive Portraits is ready at http://127.0.0.1:${port}`);
+  if (process.connected) process.send({ type: 'reactive-portraits-ready' });
+});

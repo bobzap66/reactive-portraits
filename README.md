@@ -24,7 +24,17 @@ The server binds to `127.0.0.1` and is intended for use on the same computer as 
 - A Discord application configured for RPC, only if you want local RPC voice activity.
 - A Discord bot application, only if you choose the bot voice bridge.
 
-## Start the controller
+## One-click Windows startup
+
+After the initial clone and `npm install` (Node.js 20+), close any old controller or voice bridge windows and double-click **launch-reactive-portraits.cmd**. You can also create a desktop shortcut to this file or run `npm run launch` in the project folder.
+
+The launcher waits until the local controller is listening, starts your configured voice bridge, and opens the controller in your default browser. With one configured bridge it selects that bridge automatically; if both are configured, choose your preferred bridge once when prompted. That choice is stored locally in ignored `launcher.config.json`. If neither is configured, the controller starts in manual speaker mode. For RPC, have Discord desktop running first; approve the Discord authorization prompt if it appears.
+
+Keep the launcher console open while streaming; press Ctrl+C to stop both services together. If the controller is already running on port 8766, the launcher refuses to start a duplicate. If the voice bridge exits, the controller stays open for manual speaker selection; fix the problem and relaunch. Existing individual startup scripts still work, but do not run them alongside the new launcher.
+
+To change your saved default, run `npm run launch -- --choose` (or add `--choose` to a Windows shortcut target). One-time overrides are `--bot`, `--rpc`, or `--manual`; add `--no-browser` to suppress browser launch.
+
+## Start the controller manually
 
 1. Download or clone this repository.
 2. In the project directory, run `npm install`.
