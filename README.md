@@ -24,7 +24,25 @@ The server binds to `127.0.0.1` and is intended for use on the same computer as 
 - A Discord application configured for RPC, only if you want local RPC voice activity.
 - A Discord bot application, only if you choose the bot voice bridge.
 
-## Start the controller
+## One-click Windows startup
+
+After the initial clone and `npm install` (Node.js 20+), close any old controller or voice bridge windows and double-click **launch-reactive-portraits.cmd**. You can also create a desktop shortcut to this file or run `npm run launch` in the project folder.
+
+The launcher waits until the local controller is listening, starts your configured voice bridge, and opens the controller in your default browser. With one configured bridge it selects that bridge automatically; if both are configured, choose your preferred bridge once when prompted. That choice is stored locally in ignored `launcher.config.json`. If neither is configured, the controller starts in manual speaker mode. For RPC, have Discord desktop running first; approve the Discord authorization prompt if it appears.
+
+Keep the launcher console open while streaming; press Ctrl+C to stop both services together. If the controller is already running on port 8766, the launcher refuses to start a duplicate. If the voice bridge exits, the controller stays open for manual speaker selection; fix the problem and relaunch. Existing individual startup scripts still work, but do not run them alongside the new launcher.
+
+To change your saved default, run `npm run launch -- --choose` (or add `--choose` to a Windows shortcut target). One-time overrides are `--bot`, `--rpc`, or `--manual`; add `--no-browser` to suppress browser launch.
+
+### One-click updates
+
+Close the running controller and voice bridge, then double-click **update-reactive-portraits.cmd**. It checks GitHub's main branch, fast-forwards your clone if an update is available, installs dependencies when needed, then launches the updated controller and your usual voice bridge. You can make a second desktop shortcut named **Reactive Portraits — Update and Launch**.
+
+Use the normal launcher for everyday startup, including when offline; it does not contact GitHub. To update without launching, run `npm run update`. The first updater run installs dependencies once and records a fingerprint in node_modules; subsequent updates reinstall only when the dependency files or Node version change (or an install needs repair).
+
+Updates require a Git clone on main. The updater refuses to run with an active controller, tracked local changes, local-only commits, or a conflicting local file. It does not reset, stash, clean, or overwrite ignored settings. Keep backups of your campaign data and custom assets as usual. If a dependency install fails, rerun the updater before launching.
+
+## Start the controller manually
 
 1. Download or clone this repository.
 2. In the project directory, run `npm install`.
