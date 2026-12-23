@@ -4,6 +4,7 @@ const net = require('node:net');
 const http = require('node:http');
 const https = require('node:https');
 const crypto = require('node:crypto');
+const { registerShutdown } = require('./shutdown.cjs');
 
 const configPath = path.join(__dirname, 'discord-rpc.config.json');
 if (!fs.existsSync(configPath)) {
@@ -18,7 +19,7 @@ if (!privateConfig.clientId || !privateConfig.clientSecret || !privateConfig.red
 
 const {createVoiceSpeakers}=require('./voice-speakers.cjs');
 const timing=(v,fallback)=>Number.isFinite(Number(v))&&Number(v)>=0?Number(v):fallback;
-const voice=createVoiceSpeakers({attackMs:timing(privateConfig.activationDelayMs,100),releaseMs:timing(privateConfig.releaseDelayMs,500),onChange:speakers=>{if(activeCampaign)postJson('/api/speaker',{campaign:activeCampaign,speakers});}});
+const voice=createVoiceSpeakers({attackMs:timing(privateConfig.activationDelayMs,100),releaseMs:timing(privateConfig.releaseDelayMs,500),onChange:speakers=>{if(activeCampaign&&!stopping)postJson('/api/speaker',{campaign:activeCampaign,speakers});}});
 const scopes = privateConfig.scopes || ['rpc', 'identify', 'rpc.voice.read'];
 const socketPaths = process.platform === 'win32'
   ? Array.from({ length: 10 }, (_, i) => `\\\\?\\pipe\\discord-ipc-${i}`)
@@ -30,6 +31,7 @@ let activeCampaign = '';
 let activeChannelId = '';
 let lastRosterRefresh = 0;
 let rpc;
+let stopping=false, refreshTimer;
 let socket;
 let rx = Buffer.alloc(0);
 const pending = new Map();
@@ -42,9 +44,14 @@ function getJson(route) {
 }
 function postJson(route, value) {
   const body = JSON.stringify(value);
-  const req = http.request({ hostname: '127.0.0.1', port: 8766, path: route, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, response => response.resume());
-  req.on('error', error => console.error('Could not reach Reactive Portraits:', error.message));
-  req.end(body);
+  return new Promise(resolve => {
+    const req = http.request({ hostname: '127.0.0.1', port: 8766, path: route, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, response => {
+      response.resume(); response.on('end', resolve);
+    });
+    req.setTimeout(1500, () => req.destroy(Error('Controller request timed out')));
+    req.on('error', error => { console.error('Could not reach Reactive Portraits:', error.message); resolve(); });
+    req.end(body);
+  });
 }
 function campaignById(id) { return config.campaigns.find(campaign => campaign.id === id); }
 function personForUser(campaignId, userId) {
@@ -58,6 +65,7 @@ function frame(opcode, payload) {
   socket.write(Buffer.concat([header, body]));
 }
 function command(cmd, args = {}, evt) {
+  if (stopping) return Promise.reject(Error('RPC is shutting down'));
   const nonce = crypto.randomUUID();
   const payload = { cmd, nonce, args };
   if (evt) payload.evt = evt;
@@ -95,6 +103,7 @@ function receiveFrames(chunk) {
   }
 }
 function onSpeaking(userId, started) {
+  if (stopping) return;
   const person=personForUser(activeCampaign,userId);
   if(!person){if(started)console.warn('Unmapped speaking Discord user:',String(userId));return;}
   voice.change(person.id,started);
@@ -123,13 +132,10 @@ function postToken(code, verifier) {
   });
 }
 function publishRoster(users) {
-  const body = JSON.stringify({ users });
-  const req = http.request({ hostname: '127.0.0.1', port: 8766, path: '/api/discord/users', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, response => response.resume());
-  req.on('error', error => console.error('Could not update the Discord user list:', error.message));
-  req.end(body);
+  return postJson('/api/discord/users', { users });
 }
 async function refreshRoster() {
-  if (!activeChannelId || !rpc || Date.now() - lastRosterRefresh < 10000) return;
+  if (stopping || !activeChannelId || !rpc || Date.now() - lastRosterRefresh < 10000) return;
   lastRosterRefresh = Date.now();
   try {
     const response = await command('GET_CHANNEL', { channel_id: activeChannelId });
@@ -137,7 +143,7 @@ async function refreshRoster() {
       id: String(item.user?.id || ''),
       label: `${item.nick || item.user?.global_name || item.user?.username || 'Discord user'}${item.user?.username && item.nick !== item.user.username ? ` (@${item.user.username})` : ''} — ${item.user?.id || ''}`
     })).filter(user => user.id);
-    publishRoster(users);
+    if (!stopping) publishRoster(users);
   } catch (error) { console.error('Could not read Discord channel members:', error.message); }
 }
 function randomVerifier() { return crypto.randomBytes(32).toString('base64url'); }
@@ -168,8 +174,9 @@ async function authorize() {
   console.log('Authorized with the Discord desktop app.');
 }
 async function updateSubscription() {
-  if (!rpc) return;
+  if (stopping || !rpc) return;
   const state = await getJson('/api/state');
+  if (stopping) return;
   const nextId = campaignById(state.campaign)?.id || config.campaigns[0]?.id || '';
   const campaign = campaignById(nextId);
   const nextChannel = String(campaign?.channelId || '');
@@ -185,6 +192,7 @@ async function updateSubscription() {
       await command('UNSUBSCRIBE', { channel_id: activeChannelId }, evt).catch(() => {});
     }
   }
+  if (stopping) return;
   activeChannelId = nextChannel;
   lastRosterRefresh = 0;
   publishRoster([]);
@@ -196,8 +204,10 @@ async function updateSubscription() {
   console.log(`Listening for speaker events in ${campaign.label}.`);
 }
 async function refresh() {
+  if (stopping) return;
   try {
     const next = await getJson('/api/config');
+    if (stopping) return;
     config = next;
     await updateSubscription();
     await refreshRoster();
@@ -205,8 +215,9 @@ async function refresh() {
 }
 async function main() {
   await connectPipe();
+  if (stopping) { socket.destroy(); return; }
   socket.on('error', error => console.error('Discord RPC socket error:', error.message));
-  socket.on('close', () => { voice.reset(); console.error('Discord RPC disconnected. Restart this bridge after Discord reconnects.'); process.exitCode = 1; });
+  socket.on('close', () => { if (stopping) return; voice.reset(); console.error('Discord RPC disconnected. Restart this bridge after Discord reconnects.'); process.exitCode = 1; });
   frame(0, { v: 1, client_id: String(privateConfig.clientId) });
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Discord did not complete the RPC handshake.')), 10000);
@@ -226,8 +237,27 @@ async function main() {
   socket.on('data', receiveFrames);
   console.log('Connected to the Discord desktop app. Approve the Reactive Portraits authorization prompt if it appears.');
   await authorize();
+  if (stopping) return;
   rpc = true;
   await refresh();
-  setInterval(refresh, 1000);
+  if (!stopping) refreshTimer = setInterval(refresh, 1000);
 }
-main().catch(error => { console.error('Discord RPC bridge failed:', error.message); process.exitCode = 1; socket?.destroy(); });
+registerShutdown(async () => {
+  stopping = true;
+  clearInterval(refreshTimer);
+  rpc = false;
+  voice.reset();
+  const finalState = Promise.all([publishRoster([]), ...(activeCampaign ? [postJson('/api/speaker', {campaign:activeCampaign,speakers:[]})] : [])]);
+  for (const request of pending.values()) {
+    clearTimeout(request.timer);
+    request.reject(Error('RPC is shutting down'));
+  }
+  pending.clear();
+  // RPC never joins voice as a bot. Close only the local IPC connection;
+  // the user's own Discord voice connection must remain untouched.
+  socket?.destroy();
+  await finalState;
+  console.log('Discord RPC bridge disconnected.');
+  process.exit(0);
+});
+main().catch(error => { if (!stopping) { console.error('Discord RPC bridge failed:', error.message); process.exitCode = 1; socket?.destroy(); } });
