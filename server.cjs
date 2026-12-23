@@ -345,3 +345,20 @@ server.listen(port, '127.0.0.1', () => {
   console.log(`Reactive Portraits is ready at http://127.0.0.1:${port}`);
   if (process.connected) process.send({ type: 'reactive-portraits-ready' });
 });
+
+// A launched controller waits for the parent to stop the voice bridge first.
+// Ctrl+C may be delivered to every process sharing the Windows console.
+if (process.connected) {
+  const { stopMessage, signals } = require('./shutdown.cjs');
+  let closing = false;
+  function stopController() {
+    if (closing) return;
+    closing = true;
+    clearInterval(cueTimer);
+    obs.configure({ enabled: false });
+    server.close(() => process.exit(0));
+  }
+  for (const signal of signals) process.on(signal, () => { if (!process.connected) stopController(); });
+  process.on('message', message => { if (message?.type === stopMessage) stopController(); });
+  process.on('disconnect', stopController);
+}

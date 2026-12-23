@@ -3,6 +3,7 @@ const path = require('node:path');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline/promises');
+const { stopChild, signals } = require('./shutdown.cjs');
 
 const root = __dirname;
 const url = 'http://127.0.0.1:8766/';
@@ -131,25 +132,29 @@ async function main(args = process.argv.slice(2)) {
   }
   const mode = await selectMode(root, options.choice);
   checkDependencies(mode);
-  const children = new Set();
+  let controllerChild, bridgeChild;
   let stopping = false;
-  function stop(code = 0) {
+  async function stop(code = 0) {
     if (stopping) return;
     stopping = true;
     process.exitCode = code;
     console.log('\nStopping Reactive Portraits...');
-    for (const child of children) child.kill();
+    // The local controller remains available while the bridge leaves Discord
+    // and clears its last speaker state.
+    if (!await stopChild(bridgeChild)) {
+      console.warn('Voice bridge did not shut down cleanly; Discord may take a moment to show it as disconnected.');
+    }
+    if (!await stopChild(controllerChild, 3000)) console.warn('Controller did not shut down cleanly.');
   }
-  process.on('SIGINT', () => stop());
-  process.on('SIGTERM', () => stop());
+  for (const signal of signals) process.on(signal, () => { void stop(); });
   function start(script, controller = false) {
     const child = spawn(process.execPath, [path.join(root, script)], {
       cwd: root, env: { ...process.env, PORT: '8766' },
-      stdio: controller ? ['ignore', 'inherit', 'inherit', 'ipc'] : ['ignore', 'inherit', 'inherit'],
+      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     });
-    children.add(child);
+    if (controller) controllerChild = child;
+    else bridgeChild = child;
     child.once('exit', (code, signal) => {
-      children.delete(child);
       if (stopping) return;
       if (controller) {
         console.error('Controller stopped; shutting down the voice bridge.');
@@ -159,7 +164,6 @@ async function main(args = process.argv.slice(2)) {
       }
     });
     child.on('error', error => {
-      children.delete(child);
       if (!stopping) console.error(`Could not start ${script}: ${error.message}`);
       if (controller) stop(1);
     });
@@ -175,7 +179,7 @@ async function main(args = process.argv.slice(2)) {
       start(modes[mode].script);
     } else console.log('Manual speaker mode.');
     if (options.openBrowser) openController();
-    console.log('Controller: ' + url + '\nKeep this window open. Press Ctrl+C to stop both services.');
+    console.log('Controller: ' + url + '\nKeep this window open. Press Ctrl+C to leave Discord and stop both services.');
   } catch (error) {
     if (!stopping) console.error(error.message);
     stop(1);
