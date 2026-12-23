@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node server.cjs",
     "launch": "node launcher.cjs",
+    "update": "node updater.cjs",
     "bridge": "node discord-bridge.cjs",
     "rpc": "node rpc-bridge.cjs"
   },

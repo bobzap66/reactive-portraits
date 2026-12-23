@@ -34,6 +34,14 @@ Keep the launcher console open while streaming; press Ctrl+C to stop both servic
 
 To change your saved default, run `npm run launch -- --choose` (or add `--choose` to a Windows shortcut target). One-time overrides are `--bot`, `--rpc`, or `--manual`; add `--no-browser` to suppress browser launch.
 
+### One-click updates
+
+Close the running controller and voice bridge, then double-click **update-reactive-portraits.cmd**. It checks GitHub's main branch, fast-forwards your clone if an update is available, installs dependencies when needed, then launches the updated controller and your usual voice bridge. You can make a second desktop shortcut named **Reactive Portraits — Update and Launch**.
+
+Use the normal launcher for everyday startup, including when offline; it does not contact GitHub. To update without launching, run `npm run update`. The first updater run installs dependencies once and records a fingerprint in node_modules; subsequent updates reinstall only when the dependency files or Node version change (or an install needs repair).
+
+Updates require a Git clone on main. The updater refuses to run with an active controller, tracked local changes, local-only commits, or a conflicting local file. It does not reset, stash, clean, or overwrite ignored settings. Keep backups of your campaign data and custom assets as usual. If a dependency install fails, rerun the updater before launching.
+
 ## Start the controller manually
 
 1. Download or clone this repository.
