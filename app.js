@@ -13,6 +13,10 @@ let config = { campaigns: [] };
 let state = { campaign: '', sessions: {} };
 let editingId = null;
 let saveTimer = null;
+let stateRevision = 0;
+let pendingStateSaves = 0;
+let stateSaveChain = Promise.resolve();
+let statePollInFlight = false;
 let discordUsers = [];
 let foundryState = null;
 let foundryCampaign = null;
@@ -42,11 +46,43 @@ async function loadAll() {
   render();
 }
 async function saveState() {
-  await fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state) });
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  stateRevision++;
+  pendingStateSaves++;
+  const body = JSON.stringify(state);
+  // Preserve write order even if a previous request is still in flight.
+  const write = stateSaveChain.then(async () => {
+    const response = await fetch('/api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    if (!response.ok) throw Error('Could not save portrait settings.');
+  });
+  stateSaveChain = write.catch(() => {});
+  try { await write; } finally { pendingStateSaves--; }
 }
 function queueStateSave() {
+  stateRevision++;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => saveState().catch(() => {}), 180);
+  saveTimer = setTimeout(() => saveState().catch(error => setNotice(error.message)), 180);
+}
+function applySpeakerState(next) {
+  for (const [id, incoming] of Object.entries(next.sessions || {})) {
+    const local = state.sessions[id];
+    if (!local) continue;
+    local.active = incoming.active;
+    local.activeSpeakers = incoming.activeSpeakers;
+  }
+  const session = currentSession();
+  const speakers = session.activeSpeakers ?? [session.active];
+  for (const card of cards.querySelectorAll('.portrait-card')) {
+    card.classList.toggle('speaking', speakers.includes(card.dataset.personId));
+  }
+}
+function stateWithoutSpeakers(value) {
+  const sessions = Object.fromEntries(Object.entries(value.sessions || {}).map(([id, session]) => {
+    const { active, activeSpeakers, ...other } = session;
+    return [id, other];
+  }));
+  return JSON.stringify({ ...value, sessions });
 }
 async function saveConfig() {
   const response = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config) });
@@ -115,7 +151,7 @@ function render() {
       const speaker=(session.activeSpeakers??[session.active]).includes(person.id)?null:person.id;
       const response=await fetch('/api/speaker',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({campaign:campaign.id,speaker})});
       if(!response.ok){setNotice(await response.text());return;}
-      session.active=speaker;session.activeSpeakers=speaker?[speaker]:[];render();
+      session.active=speaker;session.activeSpeakers=speaker?[speaker]:[];applySpeakerState(state);
     };
     card.append(button);
     if (!params.has('overlay')) {
@@ -126,20 +162,57 @@ function render() {
       const reset = document.createElement('button'); reset.className = 'button secondary'; reset.textContent = 'Reset crop';
       reset.onclick = async () => { session.crops[person.id] = defaultCrop({}); render(); await saveState(); };
       tools.append(reset);
-      for (const [key, label, min, max, step] of [['zoom','Zoom',1,3.5,.05],['x','Horizontal',0,100,1],['y','Vertical',-50,100,1]]) {
-        const description = document.createElement('label'); description.className='tool-label'; description.textContent = `${label}: ${key === 'zoom' ? `${Number(crop[key]).toFixed(2)}×` : `${crop[key]}%`}`;
-        const slider = document.createElement('input'); slider.type='range'; slider.min=min; slider.max=max; slider.step=step; slider.value=crop[key]; slider.setAttribute('aria-label', `${label} crop for ${person.name}`);
+      for (const [key, label, min, max, step, precision] of [
+        ['zoom', 'Zoom', 1, 3.5, .01, 2],
+        ['x', 'Horizontal', 0, 100, .1, 1],
+        ['y', 'Vertical', -50, 100, .1, 1]
+      ]) {
+        const row = document.createElement('div'); row.className = 'crop-control';
+        const description = document.createElement('label'); description.className = 'tool-label';
+        description.textContent = label + (key === 'zoom' ? ' (×)' : ' (%)');
+        const slider = document.createElement('input'); slider.type = 'range';
+        const value = document.createElement('input'); value.type = 'number'; value.className = 'crop-value';
+        const id = `crop-${person.id}-${key}`;
+        value.id = id; description.htmlFor = id;
+        for (const input of [slider, value]) {
+          input.min = min; input.max = max; input.step = step;
+          input.setAttribute('aria-label', `${label} crop for ${person.name}${input === value ? ' (exact value)' : ''}`);
+          input.value = Number(crop[key]).toFixed(precision);
+        }
         if (key === 'x') slider.title = 'At low zoom, there may be little room to pan. Increase Zoom to move a square portrait within the frame.';
         if (key === 'y') slider.title = 'Negative values move the portrait down to add space above the character’s head. Increase Zoom if you need more room to pan.';
-        slider.oninput = () => {
-          crop[key] = Number(slider.value);
+        function adjust(raw) {
+          const number = Number(raw);
+          if (raw === '' || !Number.isFinite(number)) {
+            value.value = Number(crop[key]).toFixed(precision);
+            return;
+          }
+          const next = Number(Math.min(max, Math.max(min, number)).toFixed(precision));
+          slider.value = next;
+          value.value = next.toFixed(precision);
+          if (crop[key] === next) return;
+          crop[key] = next;
           image.style.setProperty('--zoom', crop.zoom);
           image.style.setProperty('--x', `${crop.x}%`);
           image.style.setProperty('--y', `${crop.y}%`);
-          description.textContent = `${label}: ${key === 'zoom' ? `${Number(crop[key]).toFixed(2)}x` : `${crop[key]}%`}`;
           queueStateSave();
+        }
+        slider.oninput = () => adjust(slider.value);
+        value.onchange = () => adjust(value.value);
+        value.onkeydown = event => {
+          if (event.key === 'Enter') { event.preventDefault(); value.blur(); }
+          if (event.key === 'Escape') { value.value = Number(crop[key]).toFixed(precision); value.blur(); }
         };
-        tools.append(description, slider);
+        function nudge(direction) {
+          const control = document.createElement('button');
+          control.type = 'button'; control.className = 'crop-nudge';
+          control.textContent = direction < 0 ? '−' : '+';
+          control.setAttribute('aria-label', `${direction < 0 ? 'Decrease' : 'Increase'} ${label} crop for ${person.name}`);
+          control.onclick = () => adjust(Number(crop[key]) + direction * step);
+          return control;
+        }
+        row.append(description, nudge(-1), value, nudge(1), slider);
+        tools.append(row);
       }
       card.append(tools);
     }
@@ -357,12 +430,37 @@ loadAll().then(() => {
 
   if (params.has('overlay')) campaignSelect.hidden = true;
   setInterval(async () => {
-    if (!params.has('overlay') && manager.open) return;
+    if (statePollInFlight || (!params.has('overlay') && (manager.open || saveTimer !== null || pendingStateSaves))) return;
+    statePollInFlight = true;
+    const revision = stateRevision;
     try {
       const response = await fetch('/api/state', { cache: 'no-store' });
+      if (!response.ok) return;
       const next = await response.json();
+      if (revision !== stateRevision) return;
+      if (!params.has('overlay')) {
+        // Rendering initializes missing crops locally; normalize the fetched
+        // defaults too so an untouched portrait does not force constant re-renders.
+        const campaign = activeCampaign();
+        if (campaign && next.campaign === campaign.id) {
+          next.sessions ||= {};
+          const session = next.sessions[campaign.id] ||= { active: null, absent: {}, crops: {} };
+          session.absent ||= {};
+          session.crops ||= {};
+          for (const person of campaign.people) session.crops[person.id] ||= defaultCrop(person);
+        }
+        // Keep control nodes intact during voice updates and preserve local edits
+        // until the server has acknowledged the latest crop save.
+        const editingCrop = document.activeElement?.matches('.crop-value');
+        const pending = saveTimer !== null || pendingStateSaves > 0;
+        if (pending || (next.campaign === state.campaign && editingCrop) ||
+            stateWithoutSpeakers(next) === stateWithoutSpeakers(state)) {
+          applySpeakerState(next);
+          return;
+        }
+      }
       if (JSON.stringify(next) !== JSON.stringify(state)) { state = next; render(); }
-    } catch {}
+    } catch {} finally { statePollInFlight = false; }
   }, 600);
 }).catch(error => setNotice(error.message));
 
