@@ -3,6 +3,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { Client, GatewayIntentBits } = require('discord.js');
 const { joinVoiceChannel, entersState, VoiceConnectionStatus } = require('@discordjs/voice');
+const { registerShutdown, leaveBotVoice } = require('./shutdown.cjs');
 
 const privateConfigPath = path.join(__dirname, 'discord-bridge.config.json');
 if (!fs.existsSync(privateConfigPath)) {
@@ -31,6 +32,7 @@ let desired=null, sending=false;
 const unmapped=new Set();
 const speakingUsers=new Map();
 let client;
+let stopping = false, refreshTimer;
 
 function getJson(route) {
   return new Promise((resolve, reject) => http.get(`http://127.0.0.1:8766${route}`, response => {
@@ -70,19 +72,24 @@ function publishRoster(channel) {
     label: `${member.displayName || member.user.globalName || member.user.username}${member.user.username && member.displayName !== member.user.username ? ` (@${member.user.username})` : ''} — ${member.id}`
   }));
   const body = JSON.stringify({ users });
-  const req = http.request({ hostname: '127.0.0.1', port: 8766, path: '/api/discord/users', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, response => {
-    response.resume();
-    if (response.statusCode === 204) console.log(`Published ${users.length} Discord channel member${users.length === 1 ? '' : 's'} to the controller.`);
-    else console.error(`Could not publish Discord users: controller returned HTTP ${response.statusCode}.`);
+  return new Promise(resolve => {
+    const req = http.request({ hostname: '127.0.0.1', port: 8766, path: '/api/discord/users', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, response => {
+      response.resume();
+      if (response.statusCode === 204) console.log(`Published ${users.length} Discord channel member${users.length === 1 ? '' : 's'} to the controller.`);
+      else console.error(`Could not publish Discord users: controller returned HTTP ${response.statusCode}.`);
+      response.on('end', resolve);
+    });
+    req.setTimeout(1500, () => req.destroy(Error('Roster request timed out')));
+    req.on('error', error => { console.error('Could not update the Discord user list:', error.message); resolve(); });
+    req.end(body);
   });
-  req.on('error', error => console.error('Could not update the Discord user list:', error.message));
-  req.end(body);
 }
 async function refresh() {
-  if(refreshing)return;
+  if(refreshing || stopping)return;
   refreshing=true;
   try {
     const [nextConfig, state] = await Promise.all([getJson('/api/config'), getJson('/api/state')]);
+    if (stopping) return;
     campaignConfig = nextConfig;
     const nextCampaign = campaignById(state.campaign)?.id || campaignConfig.campaigns[0]?.id || '';
     if (nextCampaign !== activeCampaign) {
@@ -103,7 +110,9 @@ async function refresh() {
     resetVoice();
     connection = null; currentChannelId = null; currentCampaignId = null;
     const guild = await client.guilds.fetch(privateConfig.guildId);
+    if (stopping) return;
     const channel = await guild.channels.fetch(channelId);
+    if (stopping) return;
     if (!channel?.isVoiceBased()) throw new Error(`The channel configured for “${campaign.label}” is not a voice channel.`);
     publishRoster(channel);
     connection = joinVoiceChannel({ channelId: channel.id, guildId: guild.id, adapterCreator: guild.voiceAdapterCreator, selfDeaf: false, selfMute: true });
@@ -111,7 +120,7 @@ async function refresh() {
     currentCampaignId = activeCampaign;
     const joined=connection;
     const connectionCampaignId=currentCampaignId;
-    const valid=()=>connection===joined&&activeCampaign===connectionCampaignId;
+    const valid=()=>!stopping&&connection===joined&&activeCampaign===connectionCampaignId;
     joined.receiver.speaking.on('start',userId=>{
       if(!valid())return;
       const person=personForUser(connectionCampaignId,userId);
@@ -141,12 +150,13 @@ async function refresh() {
       if(connection===joined){connection=null;currentChannelId=null;currentCampaignId=null;resetVoice();}
     });
   } catch (error) {
-    console.error('Could not update Discord voice connection:', error.message);
+    if (!stopping) console.error('Could not update Discord voice connection:', error.message);
   } finally {refreshing=false;}
 }
 
 client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
 client.on('voiceStateUpdate', (oldState, newState) => {
+  if (stopping) return;
   if (newState.channelId === currentChannelId) publishRoster(newState.channel);
   else if (oldState.channelId === currentChannelId) {
     publishRoster(oldState.channel);
@@ -155,9 +165,34 @@ client.on('voiceStateUpdate', (oldState, newState) => {
   }
 });
 client.once('clientReady', async () => {
+  if (stopping) return;
   console.log(`Logged in as ${client.user.tag}`);
   await refresh();
-  setInterval(refresh, 1000);
+  if (!stopping) refreshTimer = setInterval(refresh, 1000);
 });
 client.on('error', error => console.error('Discord client error:', error));
-client.login(privateConfig.token).catch(error => { console.error('Discord login failed:', error.message); process.exit(1); });
+registerShutdown(async () => {
+  stopping = true;
+  clearInterval(refreshTimer);
+  const old = connection;
+  connection = null; currentChannelId = null; currentCampaignId = null;
+  resetVoice();
+  const rosterClear = publishRoster(null);
+  // Leave immediately, while the Discord gateway can still send the update.
+  try {
+    const result = await leaveBotVoice(client, old, privateConfig.guildId);
+    if (result === 'confirmed') console.log('Discord bot left the voice channel.');
+    else if (result === 'unconfirmed') console.warn('Discord did not confirm voice departure before timeout.');
+  } catch (error) {
+    console.warn('Could not confirm Discord voice departure:', error.message);
+  }
+  // Give the final empty speaker snapshot time to reach the local controller.
+  const deadline = Date.now() + 3000;
+  while (sending && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+  await rosterClear;
+  try { await client.destroy(); } catch (error) { console.warn('Discord logout failed:', error.message); }
+  process.exit(0);
+});
+client.login(privateConfig.token).catch(error => {
+  if (!stopping) { console.error('Discord login failed:', error.message); process.exit(1); }
+});
