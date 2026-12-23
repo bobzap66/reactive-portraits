@@ -40,3 +40,16 @@
 .npc-turn-art{width:var(--npc-portrait-size,80px);height:var(--npc-portrait-size,80px);flex:0 0 var(--npc-portrait-size,80px);overflow:hidden;border-radius:50%;border:1px solid #ffffff44;background:#0003;box-sizing:border-box}.npc-turn-art[hidden]{display:none}.npc-turn-art .npc-turn-image{display:block;width:100%;height:100%;border:0;border-radius:0;background:transparent;object-fit:contain;transform:scale(var(--npc-portrait-zoom,1.5));transform-origin:center}.npc-turn-banner:has(.npc-turn-art[hidden]){text-align:center}
 
 .npc-turn-banner[data-artwork-kind=actor] .npc-turn-image{object-fit:contain}
+
+/* Precision crop controls: keep the full-width slider and add exact entry/nudges. */
+.card-tools .crop-control{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) 28px 58px 28px;gap:4px;align-items:center}
+.card-tools .crop-control .tool-label{grid-column:auto;margin:0;white-space:nowrap;font-size:11px}
+.card-tools .crop-control .crop-value{grid-column:auto;width:100%;min-width:0;padding:5px 2px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;appearance:textfield}
+.crop-value::-webkit-inner-spin-button,.crop-value::-webkit-outer-spin-button{appearance:none;margin:0}
+.card-tools .crop-nudge{width:28px;height:28px;padding:0;font-size:16px;line-height:1;background:#332937}
+.card-tools .crop-control input[type=range]{grid-column:1/-1;width:100%;height:24px;margin:0;cursor:ew-resize}
+.card-tools .crop-control :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+@media(max-width:720px){.card-tools .crop-control{grid-template-columns:28px minmax(0,1fr) 28px}.card-tools .crop-control .tool-label{grid-column:1/-1}}
+
+/* Voice highlights must not move the controller sliders under the pointer. */
+body:not(.overlay) .portrait-card.speaking{transform:none;border-width:1px}

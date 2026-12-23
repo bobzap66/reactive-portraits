@@ -13,6 +13,8 @@ A self-hosted controller and OBS browser overlay for tabletop campaigns. Mark a 
 - Open a separate, transparent OBS overlay for the selected campaign.
 - Store campaign setup and portrait adjustments locally on the streaming computer.
 
+For precise portrait framing, drag the full-width sliders for rough adjustments, click −/+ for fine increments (0.01× zoom or 0.1 percentage point of pan), or type an exact value and press Enter. Escape cancels an uncommitted typed value. The existing crop ranges and Reset crop behavior are unchanged. Voice activity updates no longer rebuild the controller cards while you adjust them.
+
 The server binds to `127.0.0.1` and is intended for use on the same computer as OBS. It has no cloud service or account.
 
 ## Requirements
